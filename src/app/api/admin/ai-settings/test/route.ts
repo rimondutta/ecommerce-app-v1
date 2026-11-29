@@ -32,7 +32,7 @@ export async function POST(req: Request) {
       }
       if (!resolvedKey) {
         return NextResponse.json(
-          { success: false, error: 'Gemini API Key পাওয়া যায়নি। অনুগ্রহ করে কী (API Key) প্রদান করুন।' },
+          { success: false, error: 'Gemini API Key not found. Please provide an API key.' },
           { status: 400 }
         );
       }
@@ -44,7 +44,7 @@ export async function POST(req: Request) {
       }
       if (!resolvedKey) {
         return NextResponse.json(
-          { success: false, error: 'OpenRouter API Key পাওয়া যায়নি। অনুগ্রহ করে কী (API Key) প্রদান করুন।' },
+          { success: false, error: 'OpenRouter API Key not found. Please provide an API key.' },
           { status: 400 }
         );
       }
@@ -60,7 +60,7 @@ export async function POST(req: Request) {
       const resolvedUrl = baseUrl || settings?.custom?.baseUrl || '';
       if (!resolvedUrl) {
         return NextResponse.json(
-          { success: false, error: 'Custom Provider-এর জন্য Base URL আবশ্যক।' },
+          { success: false, error: 'Base URL is required for Custom Provider.' },
           { status: 400 }
         );
       }
@@ -74,30 +74,30 @@ export async function POST(req: Request) {
 
     if (!targetProvider) {
       return NextResponse.json(
-        { success: false, error: 'প্রোভাইডার কনফিগারেশন সঠিক নয়।' },
+        { success: false, error: 'Invalid provider configuration.' },
         { status: 400 }
       );
     }
 
     const testReply = await targetProvider.generate({
-      system: 'You are a test assistant. Reply with a short polite confirmation in Bangla (maximum 1 sentence).',
-      messages: [{ role: 'user', content: 'হাই, তুমি কি প্রস্তুত?' }],
+      system: 'You are a test assistant. Reply with a short polite confirmation in English (maximum 1 sentence).',
+      messages: [{ role: 'user', content: 'Hi, are you ready?' }],
       temperature: 0.1,
       maxTokens: 400,
     });
 
     return NextResponse.json({
       success: true,
-      message: 'কানেকশন সফল হয়েছে! প্রোভাইডার ঠিকঠাক উত্তর দিচ্ছে।',
+      message: 'Connection successful! Provider is responding properly.',
       reply: testReply,
     });
   } catch (error: unknown) {
     console.error('[POST /api/admin/ai-settings/test] Error:', error);
-    const msg = error instanceof Error ? error.message : 'কানেকশন টেস্ট ব্যর্থ হয়েছে।';
+    const msg = error instanceof Error ? error.message : 'Connection test failed.';
     return NextResponse.json(
       {
         success: false,
-        error: `কানেকশন টেস্ট ব্যর্থ হয়েছে: ${msg}`,
+        error: `Connection test failed: ${msg}`,
       },
       { status: 500 }
     );

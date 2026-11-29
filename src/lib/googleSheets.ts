@@ -21,7 +21,7 @@
  * K: Total (BDT)  L: Status
  */
 
-import { sheets as googleSheets, auth } from '@googleapis/sheets';
+import crypto from 'node:crypto';
 
 export interface OrderSheetPayload {
   orderId: string;
@@ -38,6 +38,11 @@ export interface OrderSheetPayload {
 }
 
 const SHEET_NAME = 'Sheet1'; // The tab name inside the spreadsheet (rename in Google Sheets if desired)
+const SHEETS_SCOPE = 'https://www.googleapis.com/auth/spreadsheets';
+const DEFAULT_TOKEN_URI = 'https://oauth2.googleapis.com/token';
+const SHEETS_API_BASE = 'https://sheets.googleapis.com/v4/spreadsheets';
+const REQUEST_TIMEOUT_MS = 10_000;
+
 const HEADER_ROW = [
   'Order ID',
   'Date',
@@ -53,16 +58,136 @@ const HEADER_ROW = [
   'Status',
 ];
 
-function getAuthClient() {
+interface ServiceAccountCredentials {
+  client_email?: string;
+  private_key?: string;
+  private_key_id?: string;
+  token_uri?: string;
+}
+
+let cachedToken: { token: string; expiresAt: number; cacheKey: string } | null = null;
+
+function encodeBase64Url(obj: object): string {
+  return Buffer.from(JSON.stringify(obj)).toString('base64url');
+}
+
+async function getAccessToken(): Promise<string> {
   const raw = process.env.GOOGLE_SERVICE_ACCOUNT_JSON;
   if (!raw) throw new Error('GOOGLE_SERVICE_ACCOUNT_JSON env var is not set');
 
-  const credentials = JSON.parse(raw);
+  const credentials = JSON.parse(raw) as ServiceAccountCredentials;
+  if (!credentials.client_email || !credentials.private_key) {
+    throw new Error('GOOGLE_SERVICE_ACCOUNT_JSON is missing client_email or private_key');
+  }
 
-  return new auth.GoogleAuth({
-    credentials,
-    scopes: ['https://www.googleapis.com/auth/spreadsheets'],
+  const tokenUri = credentials.token_uri || DEFAULT_TOKEN_URI;
+  const cacheKey = `${credentials.client_email}|${tokenUri}`;
+  if (cachedToken && cachedToken.cacheKey === cacheKey && Date.now() < cachedToken.expiresAt - 60_000) {
+    return cachedToken.token;
+  }
+
+  const now = Math.floor(Date.now() / 1000);
+  const header: Record<string, string> = { alg: 'RS256', typ: 'JWT' };
+  if (credentials.private_key_id) {
+    header.kid = credentials.private_key_id;
+  }
+
+  const claimSet = {
+    iss: credentials.client_email,
+    scope: SHEETS_SCOPE,
+    aud: tokenUri,
+    exp: now + 3600,
+    iat: now,
+  };
+
+  const signingInput = `${encodeBase64Url(header)}.${encodeBase64Url(claimSet)}`;
+  const privateKey = credentials.private_key.replace(/\\n/g, '\n');
+  const signature = crypto
+    .createSign('RSA-SHA256')
+    .update(signingInput)
+    .sign(privateKey, 'base64url');
+  const assertion = `${signingInput}.${signature}`;
+
+  const tokenRes = await fetch(tokenUri, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({
+      grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer',
+      assertion,
+    }),
+    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
   });
+
+  if (!tokenRes.ok) {
+    const errText = await tokenRes.text().catch(() => '');
+    throw new Error(`Google OAuth token error (${tokenRes.status}): ${errText}`);
+  }
+
+  const tokenData = (await tokenRes.json()) as {
+    access_token?: string;
+    expires_in?: number;
+  };
+  if (!tokenData.access_token) {
+    throw new Error('Google OAuth token response missing access_token');
+  }
+
+  const expiresInMs = (tokenData.expires_in ?? 3600) * 1000;
+  cachedToken = {
+    token: tokenData.access_token,
+    expiresAt: Date.now() + expiresInMs,
+    cacheKey,
+  };
+
+  return tokenData.access_token;
+}
+
+async function getSheetValues(
+  spreadsheetId: string,
+  range: string,
+  accessToken: string
+): Promise<string[][] | undefined> {
+  const url = `${SHEETS_API_BASE}/${encodeURIComponent(spreadsheetId)}/values/${encodeURIComponent(range)}`;
+  const res = await fetch(url, {
+    headers: { Authorization: `Bearer ${accessToken}` },
+    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+  });
+
+  if (!res.ok) {
+    const errText = await res.text().catch(() => '');
+    throw new Error(`Google Sheets read error (${res.status}): ${errText}`);
+  }
+
+  const data = (await res.json()) as { values?: string[][] };
+  return data.values;
+}
+
+async function appendSheetRows(
+  spreadsheetId: string,
+  range: string,
+  values: Array<Array<string | number>>,
+  accessToken: string,
+  insertDataOption?: 'INSERT_ROWS' | 'OVERWRITE'
+): Promise<void> {
+  const params = new URLSearchParams({ valueInputOption: 'RAW' });
+  if (insertDataOption) {
+    params.set('insertDataOption', insertDataOption);
+  }
+
+  const url = `${SHEETS_API_BASE}/${encodeURIComponent(spreadsheetId)}/values/${encodeURIComponent(range)}:append?${params.toString()}`;
+  const res = await fetch(url, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${accessToken}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({ values }),
+    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+  });
+
+  if (!res.ok) {
+    const errText = await res.text().catch(() => '');
+    throw new Error(`Google Sheets append error (${res.status}): ${errText}`);
+  }
 }
 
 /**
@@ -76,28 +201,28 @@ export async function appendOrderToSheet(payload: OrderSheetPayload): Promise<vo
     return;
   }
 
-  const authClient = getAuthClient();
-  const sheets = googleSheets({ version: 'v4', auth: authClient });
+  const accessToken = await getAccessToken();
 
   // Check if header row exists; if the sheet is empty, prepend it
-  const metaRes = await sheets.spreadsheets.values.get({
+  const existingValues = await getSheetValues(
     spreadsheetId,
-    range: `${SHEET_NAME}!A1:L1`,
-  });
+    `${SHEET_NAME}!A1:L1`,
+    accessToken
+  );
 
-  const existingFirstRow = metaRes.data.values?.[0];
+  const existingFirstRow = existingValues?.[0];
   const needsHeader =
     !existingFirstRow ||
     existingFirstRow.length === 0 ||
     existingFirstRow[0] !== 'Order ID';
 
   if (needsHeader) {
-    await sheets.spreadsheets.values.append({
+    await appendSheetRows(
       spreadsheetId,
-      range: `${SHEET_NAME}!A1`,
-      valueInputOption: 'RAW',
-      requestBody: { values: [HEADER_ROW] },
-    });
+      `${SHEET_NAME}!A1`,
+      [HEADER_ROW],
+      accessToken
+    );
   }
 
   // Format the items summary: "Toy Car x2, Doll x1"
@@ -120,13 +245,13 @@ export async function appendOrderToSheet(payload: OrderSheetPayload): Promise<vo
     payload.fulfillmentStatus || 'unfulfilled',
   ];
 
-  await sheets.spreadsheets.values.append({
+  await appendSheetRows(
     spreadsheetId,
-    range: `${SHEET_NAME}!A1`,
-    valueInputOption: 'RAW',
-    insertDataOption: 'INSERT_ROWS',
-    requestBody: { values: [row] },
-  });
+    `${SHEET_NAME}!A1`,
+    [row],
+    accessToken,
+    'INSERT_ROWS'
+  );
 
   console.log(`[GoogleSheets] Appended order ${payload.orderId} to sheet`);
 }

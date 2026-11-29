@@ -58,36 +58,36 @@ export async function GET() {
       globalTemperature: settings.globalTemperature ?? 0.15,
       strictLanguage: settings.strictLanguage !== false,
       orderAgent: {
-        buttonText: settings.orderAgent?.buttonText || 'AI দিয়ে অর্ডার করুন',
-        agentName: settings.orderAgent?.agentName || 'Toy Hourse অর্ডার সহকারী',
+        buttonText: settings.orderAgent?.buttonText || 'Order with AI',
+        agentName: settings.orderAgent?.agentName || 'Toy Hourse AI Assistant',
         agentTone: settings.orderAgent?.agentTone || 'professional',
         promptExtra: settings.orderAgent?.promptExtra || '',
         deliveryNote:
           settings.orderAgent?.deliveryNote ||
-          'ঢাকার ভেতরে ৳৭০, ঢাকার বাইরে ৳১৩০। ক্যাশ অন ডেলিভারি প্রযোজ্য।',
+          'Inside Dhaka ৳70, Outside Dhaka ৳130. Cash on Delivery (COD). 2-4 business days.',
         autoCreateOrder: settings.orderAgent?.autoCreateOrder !== false,
       },
       chatbot: {
         botName: settings.chatbot?.botName || 'Toy Hourse AI',
         welcomeMessage:
           settings.chatbot?.welcomeMessage ||
-          'হ্যালো! Toy Hourse এ আপনাকে স্বাগতম। আপনার বাচ্চার জন্য সেরা খেলনা খুঁজতে বা যেকোনো তথ্যের জন্য আমাকে জিজ্ঞেস করতে পারেন।',
-        placeholder: settings.chatbot?.placeholder || 'খেলনা খুঁজুন বা প্রশ্ন লিখুন...',
+          'Hello! Welcome to Toy Hourse. Ask me anything to find the best toys for your child or for any store information.',
+        placeholder: settings.chatbot?.placeholder || 'Search toys or type a question...',
         quickPrompts:
           Array.isArray(settings.chatbot?.quickPrompts) && settings.chatbot.quickPrompts.length > 0
             ? settings.chatbot.quickPrompts
             : [
-                'জনপ্রিয় খেলনা সমূহ',
-                '১-৩ বছর বয়সীদের খেলনা',
-                'ডেলিভারি চার্জ ও সময়সীমা',
-                'ক্যাশ অন ডেলিভারি তথ্য',
+                'Popular Toys',
+                'Toys for 1-3 Years',
+                'Delivery Charges & Time',
+                'Cash on Delivery Info',
               ],
         supportPhone: settings.chatbot?.supportPhone || '',
         deliveryInsideDhaka: settings.chatbot?.deliveryInsideDhaka ?? 70,
         deliveryOutsideDhaka: settings.chatbot?.deliveryOutsideDhaka ?? 130,
         deliveryTime:
-          settings.chatbot?.deliveryTime || 'ঢাকা সিটির ভেতরে ২৪-৪৮ ঘণ্টা, ঢাকার বাইরে ২-৩ দিন',
-        returnPolicy: settings.chatbot?.returnPolicy || '৭ দিনের সহজ রিটার্ন ও রিপ্লেসমেন্ট পলিসি',
+          settings.chatbot?.deliveryTime || 'Inside Dhaka 24-48 hours, Outside Dhaka 2-3 days',
+        returnPolicy: settings.chatbot?.returnPolicy || '7-day easy return and replacement policy',
         primaryColor: settings.chatbot?.primaryColor || '#7C3AED',
         position: settings.chatbot?.position || 'bottom-right',
         badgeText: settings.chatbot?.badgeText || 'Live Support',
@@ -123,6 +123,11 @@ export async function PUT(req: Request) {
       const existingDecrypted = decryptApiKey(existingSettings?.gemini?.apiKey);
       if (!incoming) {
         geminiEncryptedKey = '';
+      } else if (incoming.includes('@')) {
+        return NextResponse.json(
+          { error: 'Invalid Gemini API Key: The submitted value looks like a browser login credential or email.' },
+          { status: 400 }
+        );
       } else if (incoming !== existingDecrypted && !isMaskedKey(incoming)) {
         geminiEncryptedKey = encryptApiKey(incoming);
       }
@@ -135,6 +140,11 @@ export async function PUT(req: Request) {
       const existingDecrypted = decryptApiKey(existingSettings?.openrouter?.apiKey);
       if (!incoming) {
         openrouterEncryptedKey = '';
+      } else if (incoming.includes('@')) {
+        return NextResponse.json(
+          { error: 'Invalid OpenRouter API Key: The submitted value looks like a browser login credential or email.' },
+          { status: 400 }
+        );
       } else if (incoming !== existingDecrypted && !isMaskedKey(incoming)) {
         openrouterEncryptedKey = encryptApiKey(incoming);
       }
@@ -147,6 +157,11 @@ export async function PUT(req: Request) {
       const existingDecrypted = decryptApiKey(existingSettings?.custom?.apiKey);
       if (!incoming) {
         customEncryptedKey = '';
+      } else if (incoming.includes('@')) {
+        return NextResponse.json(
+          { error: 'Invalid Custom API Key: The submitted value looks like a browser login credential or email.' },
+          { status: 400 }
+        );
       } else if (incoming !== existingDecrypted && !isMaskedKey(incoming)) {
         customEncryptedKey = encryptApiKey(incoming);
       }
@@ -181,21 +196,21 @@ export async function PUT(req: Request) {
       globalTemperature: Number(body.globalTemperature ?? 0.15),
       strictLanguage: body.strictLanguage !== false,
       orderAgent: {
-        buttonText: body.orderAgent?.buttonText?.trim() || 'AI দিয়ে অর্ডার করুন',
-        agentName: body.orderAgent?.agentName?.trim() || 'Toy Hourse অর্ডার সহকারী',
+        buttonText: body.orderAgent?.buttonText?.trim() || 'Order with AI',
+        agentName: body.orderAgent?.agentName?.trim() || 'Toy Hourse AI Assistant',
         agentTone: ['professional', 'friendly', 'concise'].includes(body.orderAgent?.agentTone)
           ? body.orderAgent.agentTone
           : 'professional',
         promptExtra: body.orderAgent?.promptExtra?.trim() || '',
         deliveryNote:
           body.orderAgent?.deliveryNote?.trim() ||
-          'ঢাকার ভেতরে ৳৭০, ঢাকার বাইরে ৳১৩০। ক্যাশ অন ডেলিভারি প্রযোজ্য।',
+          'Inside Dhaka ৳70, Outside Dhaka ৳130. Cash on Delivery (COD). 2-4 business days.',
         autoCreateOrder: body.orderAgent?.autoCreateOrder !== false,
       },
       chatbot: {
         botName: body.chatbot?.botName?.trim() || 'Toy Hourse AI',
         welcomeMessage: body.chatbot?.welcomeMessage?.trim() || '',
-        placeholder: body.chatbot?.placeholder?.trim() || 'খেলনা খুঁজুন বা প্রশ্ন লিখুন...',
+        placeholder: body.chatbot?.placeholder?.trim() || 'Search toys or type a question...',
         quickPrompts: Array.isArray(body.chatbot?.quickPrompts)
           ? body.chatbot.quickPrompts.map((q: string) => String(q).trim()).filter(Boolean)
           : [],
@@ -220,13 +235,13 @@ export async function PUT(req: Request) {
 
     return NextResponse.json({
       success: true,
-      message: 'AI সেটিংস সফলভাবে সংরক্ষণ করা হয়েছে!',
+      message: 'AI settings saved successfully!',
       settings: saved,
     });
   } catch (error: unknown) {
     console.error('[PUT /api/admin/ai-settings] Error:', error);
     return NextResponse.json(
-      { error: error instanceof Error ? error.message : 'সেটিংস সেভ করতে ব্যর্থ হয়েছে' },
+      { error: error instanceof Error ? error.message : 'Failed to save settings' },
       { status: 500 }
     );
   }

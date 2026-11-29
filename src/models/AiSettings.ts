@@ -101,34 +101,34 @@ const AiSettingsSchema = new mongoose.Schema(
     globalTemperature: { type: Number, default: 0.15 },
     strictLanguage: { type: Boolean, default: true },
     orderAgent: {
-      buttonText: { type: String, default: 'AI দিয়ে অর্ডার করুন' },
-      agentName: { type: String, default: 'Toy Hourse অর্ডার সহকারী' },
+      buttonText: { type: String, default: 'Order with AI' },
+      agentName: { type: String, default: 'Toy Hourse AI Assistant' },
       agentTone: { type: String, enum: ['professional', 'friendly', 'concise'], default: 'professional' },
       promptExtra: { type: String, default: '' },
-      deliveryNote: { type: String, default: 'ঢাকার ভেতরে ৳৭০, ঢাকার বাইরে ৳১৩০। ক্যাশ অন ডেলিভারি প্রযোজ্য।' },
+      deliveryNote: { type: String, default: 'Inside Dhaka ৳70, Outside Dhaka ৳130. Cash on Delivery (COD). 2-4 business days.' },
       autoCreateOrder: { type: Boolean, default: true },
     },
     chatbot: {
       botName: { type: String, default: 'Toy Hourse AI' },
       welcomeMessage: {
         type: String,
-        default: 'হ্যালো! Toy Hourse এ আপনাকে স্বাগতম। আপনার বাচ্চার জন্য সেরা খেলনা খুঁজতে বা যেকোনো তথ্যের জন্য আমাকে জিজ্ঞেস করতে পারেন।'
+        default: 'Hello! Welcome to Toy Hourse. Ask me anything to find the best toys for your child or for any store information.'
       },
-      placeholder: { type: String, default: 'খেলনা খুঁজুন বা প্রশ্ন লিখুন...' },
+      placeholder: { type: String, default: 'Search toys or type a question...' },
       quickPrompts: {
         type: [String],
         default: [
-          '🚗 জনপ্রিয় খেলনা দেখাও',
-          '🧸 ১-৩ বছরের খেলনা কি আছে?',
-          '🚚 ডেলিভারি চার্জ ও সময় কত?',
-          '💳 ক্যাশ অন ডেলিভারি আছে?'
+          '🚗 Popular toys',
+          '🧸 Toys for 1-3 years old?',
+          '🚚 Delivery charges & time?',
+          '💳 Cash on Delivery available?'
         ]
       },
       supportPhone: { type: String, default: '' },
       deliveryInsideDhaka: { type: Number, default: 70 },
       deliveryOutsideDhaka: { type: Number, default: 130 },
-      deliveryTime: { type: String, default: 'ঢাকা সিটির ভেতরে ২৪-৪৮ ঘণ্টা, ঢাকার বাইরে ২-৩ দিন' },
-      returnPolicy: { type: String, default: '৭ দিনের সহজ রিটার্ন ও রিপ্লেসমেন্ট পলিসি' },
+      deliveryTime: { type: String, default: 'Inside Dhaka 24-48 hours, Outside Dhaka 2-3 days' },
+      returnPolicy: { type: String, default: '7-day easy return and replacement policy' },
       primaryColor: { type: String, default: '#7C3AED' },
       position: { type: String, enum: ['bottom-right', 'bottom-left'], default: 'bottom-right' },
       badgeText: { type: String, default: 'Chat with AI 🤖' },

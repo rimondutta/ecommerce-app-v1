@@ -10,7 +10,6 @@ import {
   Key,
   ShieldCheck,
   Server,
-  HelpCircle,
   Bot,
   MessageSquare,
   Palette,
@@ -112,29 +111,29 @@ export default function AiSettingsPage() {
     storeName: "Toy Hourse",
     systemPromptExtra: "",
     orderAgent: {
-      buttonText: "AI দিয়ে অর্ডার করুন",
+      buttonText: "Order with AI",
       agentName: "Toy Hourse AI Assistant",
       agentTone: "professional",
       promptExtra: "",
-      deliveryNote: "ঢাকার ভেতরে ৳৭০, ঢাকার বাইরে ৳১৩০। ক্যাশ অন ডেলিভারি (COD)। ২-৪ কার্যদিবস।",
+      deliveryNote: "Inside Dhaka ৳70, Outside Dhaka ৳130. Cash on Delivery (COD). 2-4 business days.",
       autoCreateOrder: true,
     },
     chatbot: {
       botName: "Toy Hourse AI",
       welcomeMessage:
-        "হ্যালো! Toy Hourse এ আপনাকে স্বাগতম। আপনার বাচ্চার জন্য সেরা খেলনা খুঁজতে বা যেকোনো তথ্যের জন্য আমাকে জিজ্ঞেস করতে পারেন।",
-      placeholder: "খেলনা খুঁজুন বা প্রশ্ন লিখুন...",
+        "Hello! Welcome to Toy Hourse. Ask me anything to find the best toys for your child or for any store information.",
+      placeholder: "Search toys or type a question...",
       quickPrompts: [
-        "🚗 জনপ্রিয় খেলনা দেখাও",
-        "🧸 ১-৩ বছরের খেলনা কি আছে?",
-        "🚚 ডেলিভারি চার্জ ও সময় কত?",
-        "💳 ক্যাশ অন ডেলিভারি আছে?",
+        "🚗 Show popular toys",
+        "🧸 Toys for 1-3 years old?",
+        "🚚 Delivery charge & time?",
+        "💳 Is Cash on Delivery available?",
       ],
       supportPhone: "",
       deliveryInsideDhaka: 70,
       deliveryOutsideDhaka: 130,
-      deliveryTime: "ঢাকা সিটির ভেতরে ২৪-৪৮ ঘণ্টা, ঢাকার বাইরে ২-৩ দিন",
-      returnPolicy: "৭ দিনের সহজ রিটার্ন ও রিপ্লেসমেন্ট পলিসি",
+      deliveryTime: "Inside Dhaka 24-48 hours, Outside Dhaka 2-3 days",
+      returnPolicy: "7-day easy return and replacement policy",
       primaryColor: "#7C3AED",
       position: "bottom-right",
       badgeText: "Chat with AI 🤖",
@@ -144,7 +143,9 @@ export default function AiSettingsPage() {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [testing, setTesting] = useState(false);
-  const [showApiKey, setShowApiKey] = useState(false);
+  const [showGeminiKey, setShowGeminiKey] = useState(false);
+  const [showOpenRouterKey, setShowOpenRouterKey] = useState(false);
+  const [showCustomKey, setShowCustomKey] = useState(false);
   const [testResult, setTestResult] = useState<{ success: boolean; message: string } | null>(null);
   const [toast, setToast] = useState<{ type: "success" | "error"; message: string } | null>(null);
   const [newPromptInput, setNewPromptInput] = useState("");
@@ -195,7 +196,7 @@ export default function AiSettingsPage() {
     const trimmed = newPromptInput.trim();
     if (!trimmed) return;
     if (config.chatbot.quickPrompts.includes(trimmed)) {
-      showToast("এই প্রশ্নটি ইতিমধ্যে তালিকায় রয়েছে", "error");
+      showToast("This question is already in the list", "error");
       return;
     }
     setConfig((prev) => ({
@@ -227,6 +228,18 @@ export default function AiSettingsPage() {
   ];
 
   const handleSave = async () => {
+    const activeKey =
+      config.activeProvider === "gemini"
+        ? config.gemini.apiKey
+        : config.activeProvider === "openrouter"
+        ? config.openrouter.apiKey
+        : config.custom.apiKey;
+
+    if (activeKey && activeKey.includes("@")) {
+      showToast("Cannot save: The API key looks like a browser-saved password or email. Please enter your real API key.", "error");
+      return;
+    }
+
     setSaving(true);
     setToast(null);
     try {
@@ -236,10 +249,10 @@ export default function AiSettingsPage() {
         body: JSON.stringify(config),
       });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.error || "সংরক্ষণ করতে ব্যর্থ হয়েছে");
-      showToast("AI সেটিংস সফলভাবে সংরক্ষণ করা হয়েছে!");
+      if (!res.ok) throw new Error(data.error || "Failed to save settings");
+      showToast("AI settings saved successfully!");
     } catch (err: unknown) {
-      showToast(err instanceof Error ? err.message : "সংরক্ষণ করতে সমস্যা হয়েছে", "error");
+      showToast(err instanceof Error ? err.message : "Error saving settings", "error");
     } finally {
       setSaving(false);
     }
@@ -262,6 +275,15 @@ export default function AiSettingsPage() {
               headers: config.custom.headers,
             };
 
+      if (providerData.apiKey && providerData.apiKey.includes("@")) {
+        setTestResult({
+          success: false,
+          message: "The entered API key looks like a browser-saved password or email. Please enter your real API key.",
+        });
+        setTesting(false);
+        return;
+      }
+
       const res = await fetch("/api/admin/ai-settings/test", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -275,18 +297,18 @@ export default function AiSettingsPage() {
       if (!res.ok || !data.success) {
         setTestResult({
           success: false,
-          message: data.error || "কানেকশন টেস্ট ব্যর্থ হয়েছে।",
+          message: data.error || "Connection test failed.",
         });
       } else {
         setTestResult({
           success: true,
-          message: `${data.message} উত্তর: "${data.reply}"`,
+          message: `${data.message} Reply: "${data.reply}"`,
         });
       }
     } catch (err: unknown) {
       setTestResult({
         success: false,
-        message: err instanceof Error ? err.message : "কানেকশন টেস্টে ত্রুটি ঘটেছে।",
+        message: err instanceof Error ? err.message : "Error occurred during connection test.",
       });
     } finally {
       setTesting(false);
@@ -294,7 +316,7 @@ export default function AiSettingsPage() {
   };
 
   return (
-    <div className="max-w-4xl space-y-6 font-bengali pb-12">
+    <div className="max-w-4xl space-y-6 pb-12">
       {/* Toast Notification */}
       {toast && (
         <div
@@ -316,9 +338,9 @@ export default function AiSettingsPage() {
             <Sparkles size={22} />
           </div>
           <div>
-            <h1 className="text-xl font-bold text-gray-900">AI সেটিংস ও কনফিগারেশন</h1>
+            <h1 className="text-xl font-bold text-gray-900">AI Settings & Configuration</h1>
             <p className="text-sm text-gray-500">
-              দোকানের "AI দিয়ে অর্ডার করুন" এজেন্ট এবং বুদ্ধিমান প্রোডাক্ট সাজেশনের নিয়ন্ত্রণ
+              Manage the store's "Order with AI" agent, live chatbot, and intelligent product recommendations
             </p>
           </div>
         </div>
@@ -329,22 +351,22 @@ export default function AiSettingsPage() {
             href="/admin/settings/shipping"
             className="px-3 py-1.5 text-gray-600 hover:text-gray-900 rounded-lg hover:bg-gray-100 transition-colors"
           >
-            ডেলিভারি রেট
+            Delivery Rates
           </Link>
           <Link
             href="/admin/settings/pixel"
             className="px-3 py-1.5 text-gray-600 hover:text-gray-900 rounded-lg hover:bg-gray-100 transition-colors"
           >
-            পিক্সেল
+            Pixel Settings
           </Link>
           <Link
             href="/admin/settings/couriers"
             className="px-3 py-1.5 text-gray-600 hover:text-gray-900 rounded-lg hover:bg-gray-100 transition-colors"
           >
-            কুরিয়ার এপিআই
+            Courier APIs
           </Link>
           <span className="px-3 py-1.5 bg-purple-50 text-purple-700 font-bold rounded-lg border border-purple-200">
-            AI সেটিংস ✨
+            AI Settings ✨
           </span>
         </div>
       </div>
@@ -359,7 +381,7 @@ export default function AiSettingsPage() {
           <div className="bg-white border border-gray-200 rounded-2xl p-6 shadow-xs space-y-4">
             <h2 className="text-base font-bold text-gray-900 flex items-center gap-2">
               <Server size={18} className="text-purple-600" />
-              <span>ফিচার সক্রিয়করণ (Feature Switches)</span>
+              <span>Feature Switches</span>
             </h2>
 
             <div className="grid grid-cols-1 md:grid-cols-3 gap-4 pt-2">
@@ -367,10 +389,10 @@ export default function AiSettingsPage() {
                 <div>
                   <p className="font-bold text-sm text-gray-900 flex items-center gap-1.5">
                     <MessageSquare size={15} className="text-purple-600" />
-                    ওয়েবসাইট চ্যাটবট চালু
+                    Website Chatbot
                   </p>
                   <p className="text-xs text-gray-500 mt-0.5">
-                    ওয়েবসাইটের নিচে ফ্লোটিং AI লাইভ চ্যাটবট বাটন সক্রিয় রাখবে
+                    Enables floating AI live chatbot button at the bottom of the website
                   </p>
                 </div>
                 <label className="relative inline-flex items-center cursor-pointer shrink-0 ml-3">
@@ -390,10 +412,10 @@ export default function AiSettingsPage() {
                 <div>
                   <p className="font-bold text-sm text-gray-900 flex items-center gap-1.5">
                     <Bot size={15} className="text-purple-600" />
-                    AI অর্ডার এজেন্ট চালু
+                    AI Order Agent
                   </p>
                   <p className="text-xs text-gray-500 mt-0.5">
-                    পণ্য বিবরণী পেজে "AI দিয়ে অর্ডার করুন" বাটন ও ড্রয়ার সক্রিয় করবে
+                    Enables "Order with AI" button and drawer on product detail pages
                   </p>
                 </div>
                 <label className="relative inline-flex items-center cursor-pointer shrink-0 ml-3">
@@ -413,10 +435,10 @@ export default function AiSettingsPage() {
                 <div>
                   <p className="font-bold text-sm text-gray-900 flex items-center gap-1.5">
                     <Sparkles size={15} className="text-purple-600" />
-                    AI প্রোডাক্ট সাজেশন চালু
+                    AI Product Suggestions
                   </p>
                   <p className="text-xs text-gray-500 mt-0.5">
-                    পণ্য পেজে এবং অর্ডার শেষের পর বুদ্ধিমান প্রোডাক্ট সাজেশন সেকশন দেখাবে
+                    Shows intelligent product recommendation sections on product pages and post-checkout
                   </p>
                 </div>
                 <label className="relative inline-flex items-center cursor-pointer shrink-0 ml-3">
@@ -438,13 +460,13 @@ export default function AiSettingsPage() {
           <div className="bg-white border border-gray-200 rounded-2xl p-6 shadow-xs space-y-5">
             <h2 className="text-base font-bold text-gray-900 flex items-center gap-2">
               <ShieldCheck size={18} className="text-purple-600" />
-              <span>মডেল প্রোভাইডার নির্বাচন (Provider Settings)</span>
+              <span>Provider Settings</span>
             </h2>
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               <div>
                 <label className="block text-xs font-bold text-gray-700 mb-1.5">
-                  সক্রিয় প্রোভাইডার (Active Provider)
+                  Active Provider
                 </label>
                 <select
                   value={config.activeProvider}
@@ -456,15 +478,15 @@ export default function AiSettingsPage() {
                   }
                   className="w-full px-3.5 py-2.5 bg-gray-50 border border-gray-300 rounded-xl text-sm font-semibold text-gray-900 focus:outline-none focus:ring-2 focus:ring-purple-600"
                 >
-                  <option value="gemini">Google Gemini (রেকমেন্ডেড ও দ্রুততম)</option>
-                  <option value="openrouter">OpenRouter (নানা মডেল যেমন DeepSeek, Claude)</option>
-                  <option value="custom">Custom (OpenAI-সামঞ্জস্যপূর্ণ নিজস্ব এন্ডপয়েন্ট)</option>
+                  <option value="gemini">Google Gemini (Recommended & Fastest)</option>
+                  <option value="openrouter">OpenRouter (Multiple models e.g. DeepSeek, Claude, Llama)</option>
+                  <option value="custom">Custom (OpenAI-compatible custom endpoint)</option>
                 </select>
               </div>
 
               <div>
                 <label className="block text-xs font-bold text-gray-700 mb-1.5">
-                  ফলব্যাক প্রোভাইডার (Fallback Provider - ঐচ্ছিক)
+                  Fallback Provider (Optional)
                 </label>
                 <select
                   value={config.fallbackProvider}
@@ -476,7 +498,7 @@ export default function AiSettingsPage() {
                   }
                   className="w-full px-3.5 py-2.5 bg-gray-50 border border-gray-300 rounded-xl text-sm font-semibold text-gray-900 focus:outline-none focus:ring-2 focus:ring-purple-600"
                 >
-                  <option value="none">কোনো ফলব্যাক নেই</option>
+                  <option value="none">No Fallback</option>
                   <option value="gemini">Google Gemini</option>
                   <option value="openrouter">OpenRouter</option>
                   <option value="custom">Custom Provider</option>
@@ -486,12 +508,16 @@ export default function AiSettingsPage() {
 
             {/* Provider Configuration Tabs / Panels */}
             <div className="border border-purple-100 bg-purple-50/20 rounded-xl p-5 space-y-4">
+              {/* Dummy hidden inputs to absorb browser autofill heuristics */}
+              <input type="text" name="fake_username_prevent_autofill" className="hidden" tabIndex={-1} aria-hidden="true" autoComplete="off" />
+              <input type="password" name="fake_password_prevent_autofill" className="hidden" tabIndex={-1} aria-hidden="true" autoComplete="off" />
+
               <div className="flex items-center gap-2">
                 <span className="text-xs font-bold px-2 py-0.5 rounded bg-purple-600 text-white uppercase">
                   {config.activeProvider}
                 </span>
                 <span className="text-xs font-medium text-gray-600">
-                  নির্বাচিত প্রোভাইডারের কনফিগারেশন:
+                  Configuration for selected provider:
                 </span>
               </div>
 
@@ -505,13 +531,26 @@ export default function AiSettingsPage() {
                       </label>
                       {config.gemini.isConfigured && (
                         <span className="text-[10px] text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-md font-medium">
-                          ✓ Key কনফিগার করা আছে
+                          ✓ Key Configured
                         </span>
                       )}
                     </div>
                     <div className="relative">
                       <input
-                        type={showApiKey ? "text" : "password"}
+                        type="text"
+                        name="gemini_api_key_field"
+                        id="gemini_api_key_field"
+                        autoComplete="off"
+                        autoCorrect="off"
+                        autoCapitalize="off"
+                        spellCheck={false}
+                        data-form-type="other"
+                        data-lpignore="true"
+                        data-1p-ignore="true"
+                        data-bwignore="true"
+                        style={{
+                          WebkitTextSecurity: showGeminiKey ? "none" : "disc",
+                        } as React.CSSProperties}
                         value={config.gemini.apiKey}
                         placeholder="AIzaSy..."
                         onChange={(e) =>
@@ -524,23 +563,38 @@ export default function AiSettingsPage() {
                       />
                       <button
                         type="button"
-                        onClick={() => setShowApiKey((prev) => !prev)}
-                        className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-700 transition-colors p-1"
-                        title={showApiKey ? "Hide Key" : "Show Key"}
+                        onClick={() => setShowGeminiKey((prev) => !prev)}
+                        className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-700 transition-colors p-1 cursor-pointer"
+                        title={showGeminiKey ? "Hide Key" : "Show Key"}
                       >
-                        {showApiKey ? <EyeOff size={16} /> : <Eye size={16} />}
+                        {showGeminiKey ? <EyeOff size={16} /> : <Eye size={16} />}
                       </button>
                     </div>
+                    {config.gemini.apiKey.includes('@') && (
+                      <div className="mt-2 p-2.5 bg-amber-50 border border-amber-200 rounded-xl flex items-center justify-between text-xs text-amber-800">
+                        <div className="flex items-center gap-1.5">
+                          <AlertCircle size={15} className="text-amber-600 shrink-0" />
+                          <span>Browser autofill detected ({config.gemini.apiKey}). Please clear and enter your Gemini API key.</span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setConfig(p => ({ ...p, gemini: { ...p.gemini, apiKey: "" } }))}
+                          className="px-2 py-1 bg-amber-200 hover:bg-amber-300 text-amber-900 rounded-md font-bold text-[11px] shrink-0 ml-2 cursor-pointer transition-colors"
+                        >
+                          Clear Key
+                        </button>
+                      </div>
+                    )}
                     <p className="text-[11px] text-gray-400 mt-1">
                       {config.gemini.isConfigured
-                        ? "বর্তমান Key ডাটাবেজে এনক্রিপ্ট করা আছে। পরিবর্তন করতে চাইলে নতুন কী দিন।"
-                        : "API Key এনক্রিপ্ট করে ডাটাবেজে সংরক্ষণ করা হবে।"}
+                        ? "Current key is encrypted in database. Enter a new key if you wish to change it."
+                        : "API key will be encrypted and saved in the database."}
                     </p>
                   </div>
 
                   <div>
                     <label className="block text-xs font-semibold text-gray-700 mb-1">
-                      মডেল নাম (Model Name)
+                      Model Name
                     </label>
                     <input
                       type="text"
@@ -555,7 +609,7 @@ export default function AiSettingsPage() {
                       className="w-full px-3.5 py-2 border border-gray-300 rounded-xl text-sm bg-white focus:outline-none focus:ring-2 focus:ring-purple-600 font-mono"
                     />
                     <div className="flex flex-wrap gap-1.5 mt-1.5">
-                      <span className="text-[10px] text-gray-400 py-0.5">সুপারিশ:</span>
+                      <span className="text-[10px] text-gray-400 py-0.5">Recommended:</span>
                       {["gemini-3-flash-preview", "gemini-3.1-flash-lite", "gemini-2.5-flash"].map((m) => (
                         <button
                           key={m}
@@ -585,13 +639,26 @@ export default function AiSettingsPage() {
                       </label>
                       {config.openrouter.isConfigured && (
                         <span className="text-[10px] text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-md font-medium">
-                          ✓ Key কনফিগার করা আছে
+                          ✓ Key Configured
                         </span>
                       )}
                     </div>
                     <div className="relative">
                       <input
-                        type={showApiKey ? "text" : "password"}
+                        type="text"
+                        name="openrouter_api_key_field"
+                        id="openrouter_api_key_field"
+                        autoComplete="off"
+                        autoCorrect="off"
+                        autoCapitalize="off"
+                        spellCheck={false}
+                        data-form-type="other"
+                        data-lpignore="true"
+                        data-1p-ignore="true"
+                        data-bwignore="true"
+                        style={{
+                          WebkitTextSecurity: showOpenRouterKey ? "none" : "disc",
+                        } as React.CSSProperties}
                         value={config.openrouter.apiKey}
                         placeholder="sk-or-v1-..."
                         onChange={(e) =>
@@ -604,23 +671,38 @@ export default function AiSettingsPage() {
                       />
                       <button
                         type="button"
-                        onClick={() => setShowApiKey((prev) => !prev)}
-                        className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-700 transition-colors p-1"
-                        title={showApiKey ? "Hide Key" : "Show Key"}
+                        onClick={() => setShowOpenRouterKey((prev) => !prev)}
+                        className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-700 transition-colors p-1 cursor-pointer"
+                        title={showOpenRouterKey ? "Hide Key" : "Show Key"}
                       >
-                        {showApiKey ? <EyeOff size={16} /> : <Eye size={16} />}
+                        {showOpenRouterKey ? <EyeOff size={16} /> : <Eye size={16} />}
                       </button>
                     </div>
+                    {config.openrouter.apiKey.includes('@') && (
+                      <div className="mt-2 p-2.5 bg-amber-50 border border-amber-200 rounded-xl flex items-center justify-between text-xs text-amber-800">
+                        <div className="flex items-center gap-1.5">
+                          <AlertCircle size={15} className="text-amber-600 shrink-0" />
+                          <span>Browser autofill detected ({config.openrouter.apiKey}). Please clear and enter your OpenRouter API key.</span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setConfig(p => ({ ...p, openrouter: { ...p.openrouter, apiKey: "" } }))}
+                          className="px-2 py-1 bg-amber-200 hover:bg-amber-300 text-amber-900 rounded-md font-bold text-[11px] shrink-0 ml-2 cursor-pointer transition-colors"
+                        >
+                          Clear Key
+                        </button>
+                      </div>
+                    )}
                     <p className="text-[11px] text-gray-400 mt-1">
                       {config.openrouter.isConfigured
-                        ? "বর্তমান Key ডাটাবেজে এনক্রিপ্ট করা আছে। পরিবর্তন করতে চাইলে নতুন কী দিন।"
-                        : "OpenRouter থেকে পাওয়া API Key এখানে দিন।"}
+                        ? "Current key is encrypted in database. Enter a new key if you wish to change it."
+                        : "Enter API key obtained from OpenRouter."}
                     </p>
                   </div>
 
                   <div>
                     <label className="block text-xs font-semibold text-gray-700 mb-1">
-                      মডেল নাম (Model Name)
+                      Model Name
                     </label>
                     <input
                       type="text"
@@ -635,7 +717,7 @@ export default function AiSettingsPage() {
                       className="w-full px-3.5 py-2 border border-gray-300 rounded-xl text-sm bg-white focus:outline-none focus:ring-2 focus:ring-purple-600 font-mono"
                     />
                     <div className="flex flex-wrap gap-1.5 mt-1.5">
-                      <span className="text-[10px] text-gray-400 py-0.5">সুপারিশ:</span>
+                      <span className="text-[10px] text-gray-400 py-0.5">Recommended:</span>
                       {[
                         "openrouter/free",
                         "nvidia/nemotron-3.5-lightning:free",
@@ -690,13 +772,26 @@ export default function AiSettingsPage() {
                         </label>
                         {config.custom.isConfigured && (
                           <span className="text-[10px] text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-md font-medium">
-                            ✓ Key কনফিগার করা আছে
+                            ✓ Key Configured
                           </span>
                         )}
                       </div>
                       <div className="relative">
                         <input
-                          type={showApiKey ? "text" : "password"}
+                          type="text"
+                          name="custom_api_key_field"
+                          id="custom_api_key_field"
+                          autoComplete="off"
+                          autoCorrect="off"
+                          autoCapitalize="off"
+                          spellCheck={false}
+                          data-form-type="other"
+                          data-lpignore="true"
+                          data-1p-ignore="true"
+                          data-bwignore="true"
+                          style={{
+                            WebkitTextSecurity: showCustomKey ? "none" : "disc",
+                          } as React.CSSProperties}
                           value={config.custom.apiKey}
                           placeholder="sk-..."
                           onChange={(e) =>
@@ -709,13 +804,28 @@ export default function AiSettingsPage() {
                         />
                         <button
                           type="button"
-                          onClick={() => setShowApiKey((prev) => !prev)}
-                          className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-700 transition-colors p-1"
-                          title={showApiKey ? "Hide Key" : "Show Key"}
+                          onClick={() => setShowCustomKey((prev) => !prev)}
+                          className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-700 transition-colors p-1 cursor-pointer"
+                          title={showCustomKey ? "Hide Key" : "Show Key"}
                         >
-                          {showApiKey ? <EyeOff size={16} /> : <Eye size={16} />}
+                          {showCustomKey ? <EyeOff size={16} /> : <Eye size={16} />}
                         </button>
                       </div>
+                      {config.custom.apiKey.includes('@') && (
+                        <div className="mt-2 p-2.5 bg-amber-50 border border-amber-200 rounded-xl flex items-center justify-between text-xs text-amber-800">
+                          <div className="flex items-center gap-1.5">
+                            <AlertCircle size={15} className="text-amber-600 shrink-0" />
+                            <span>Browser autofill detected ({config.custom.apiKey}). Please clear and enter your API key.</span>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => setConfig(p => ({ ...p, custom: { ...p.custom, apiKey: "" } }))}
+                            className="px-2 py-1 bg-amber-200 hover:bg-amber-300 text-amber-900 rounded-md font-bold text-[11px] shrink-0 ml-2 cursor-pointer transition-colors"
+                          >
+                            Clear Key
+                          </button>
+                        </div>
+                      )}
                     </div>
                   </div>
 
@@ -778,7 +888,7 @@ export default function AiSettingsPage() {
 
                   <div>
                     <label className="block text-xs font-semibold text-gray-700 mb-1">
-                      অতিরিক্ত Headers (JSON ফরম্যাট - ঐচ্ছিক)
+                      Additional Headers (JSON format - Optional)
                     </label>
                     <textarea
                       rows={2}
@@ -805,7 +915,7 @@ export default function AiSettingsPage() {
                   className="px-4 py-2 bg-white border border-purple-300 text-purple-700 font-bold text-xs rounded-xl hover:bg-purple-50 transition-colors flex items-center gap-1.5 disabled:opacity-60 cursor-pointer shadow-xs"
                 >
                   <RefreshCw size={14} className={testing ? "animate-spin" : ""} />
-                  <span>{testing ? "টেস্ট হচ্ছে..." : "কানেকশন টেস্ট করুন"}</span>
+                  <span>{testing ? "Testing..." : "Test Connection"}</span>
                 </button>
 
                 {testResult && (
@@ -828,13 +938,13 @@ export default function AiSettingsPage() {
           <div className="bg-white border border-gray-200 rounded-2xl p-6 shadow-xs space-y-4">
             <h2 className="text-base font-bold text-gray-900 flex items-center gap-2">
               <Key size={18} className="text-purple-600" />
-              <span>স্টোর ও প্রম্পট কনটেক্সট (Store & Persona)</span>
+              <span>Store & Persona Context</span>
             </h2>
 
             <div className="space-y-4">
               <div>
                 <label className="block text-xs font-bold text-gray-700 mb-1.5">
-                  দোকানের নাম (Store Name)
+                  Store Name
                 </label>
                 <input
                   type="text"
@@ -847,7 +957,7 @@ export default function AiSettingsPage() {
 
               <div>
                 <label className="block text-xs font-bold text-gray-700 mb-1.5">
-                  এজেন্টের জন্য অতিরিক্ত নির্দেশনা (System Prompt Additions)
+                  Additional System Prompt Instructions
                 </label>
                 <textarea
                   rows={3}
@@ -855,11 +965,11 @@ export default function AiSettingsPage() {
                   onChange={(e) =>
                     setConfig((p) => ({ ...p, systemPromptExtra: e.target.value }))
                   }
-                  placeholder="যেমন: আমাদের ডেলিভারি সময় সাধারণত ২-৩ কার্যদিবস। শুক্রবার অফিস বন্ধ থাকে।"
+                  placeholder="e.g. Our delivery time is usually 2-3 business days. Office is closed on Fridays."
                   className="w-full px-3.5 py-2.5 bg-gray-50 border border-gray-300 rounded-xl text-sm text-gray-900 focus:outline-none focus:ring-2 focus:ring-purple-600"
                 />
                 <p className="text-xs text-gray-400 mt-1">
-                  এই কথাগুলো AI এজেন্টের মূল বাংলা প্রম্পটের সাথে যুক্ত থাকবে।
+                  These instructions will be appended to the AI agent's main system prompt.
                 </p>
               </div>
             </div>
@@ -874,10 +984,10 @@ export default function AiSettingsPage() {
                 </div>
                 <div>
                   <h2 className="text-base font-bold text-gray-900">
-                    AI প্রিসিশন ও তাপমাত্রা নিয়ন্ত্রণ (Precision & Temperature)
+                    Precision & Temperature Control
                   </h2>
                   <p className="text-xs text-gray-500">
-                    মডেলের হ্যালুসিনেশন প্রতিরোধ এবং অর্ডার ও তথ্যের নির্ভুলতা নির্ধারণ করুন
+                    Control model hallucination and ensure accuracy of orders and information
                   </p>
                 </div>
               </div>
@@ -890,14 +1000,14 @@ export default function AiSettingsPage() {
               <div>
                 <div className="flex items-center justify-between mb-2">
                   <label className="text-xs font-bold text-gray-800 flex items-center gap-1.5">
-                    <span>গ্লোবাল তাপমাত্রা (Global Temperature: {config.globalTemperature})</span>
+                    <span>Global Temperature: {config.globalTemperature}</span>
                   </label>
                   <span className="text-xs font-semibold text-purple-600">
                     {config.globalTemperature <= 0.2
-                      ? "কঠোর ও সঠিক (Strict & Factual)"
+                      ? "Strict & Factual"
                       : config.globalTemperature <= 0.6
-                      ? "ভারসাম্যপূর্ণ (Balanced)"
-                      : "সৃজনশীল (Creative)"}
+                      ? "Balanced"
+                      : "Creative"}
                   </span>
                 </div>
 
@@ -914,14 +1024,14 @@ export default function AiSettingsPage() {
                 />
 
                 <div className="flex justify-between text-[11px] text-gray-400 mt-1">
-                  <span className="text-emerald-700 font-medium">0.0 (শতভাগ নির্ভুল)</span>
-                  <span className="text-purple-700 font-bold">0.15 (সুপারিশকৃত)</span>
-                  <span className="text-amber-700 font-medium">0.5 (স্বাভাবিক)</span>
-                  <span className="text-red-600 font-medium">1.0 (অতিরিক্ত কল্পনাবহুল)</span>
+                  <span className="text-emerald-700 font-medium">0.0 (100% Factual)</span>
+                  <span className="text-purple-700 font-bold">0.15 (Recommended)</span>
+                  <span className="text-amber-700 font-medium">0.5 (Standard)</span>
+                  <span className="text-red-600 font-medium">1.0 (Highly Creative)</span>
                 </div>
 
                 <p className="text-xs text-gray-500 mt-2 bg-gray-50 p-2.5 rounded-xl border border-gray-200">
-                  💡 <strong>সুপারিশ:</strong> ই-কমার্স এবং অর্ডার গ্রহণ এজেন্টের ক্ষেত্রে তাপমাত্রা <strong>০.১০ - ০.২০</strong> রাখলে মডেল কোনো ভুল বা কাল্পনিক তথ্য তৈরি করবে না এবং পণ্যের সঠিক স্টক ও মূল্য দেবে।
+                  💡 <strong>Recommendation:</strong> For e-commerce and order-taking agents, keeping the temperature between <strong>0.10 - 0.20</strong> prevents the model from generating false or imagined information and ensures accurate stock and pricing.
                 </p>
               </div>
 
@@ -929,10 +1039,10 @@ export default function AiSettingsPage() {
               <div className="pt-2 border-t border-gray-100 flex items-center justify-between">
                 <div>
                   <p className="text-xs font-bold text-gray-900">
-                    বাংলা ভাষার শতভাগ বিশুদ্ধতা বজায় রাখা (Strict Bengali Integrity)
+                    Strict Language Integrity
                   </p>
                   <p className="text-xs text-gray-500">
-                    ওপেন-সোর্স বা বহুভাষিক মডেলের অনাকাঙ্ক্ষিত মিশ্র বা বিদেশী শব্দের ব্যবহার স্বয়ংক্রিয়ভাবে ফিল্টার করবে
+                    Automatically filters unwanted mixed or foreign words when using multilingual or open-source models
                   </p>
                 </div>
                 <label className="relative inline-flex items-center cursor-pointer shrink-0 ml-3">
@@ -959,16 +1069,16 @@ export default function AiSettingsPage() {
                 </div>
                 <div>
                   <h2 className="text-base font-bold text-gray-900">
-                    AI অর্ডার এজেন্ট নিয়ন্ত্রণ (AI Order Agent Control)
+                    AI Order Agent Control
                   </h2>
                   <p className="text-xs text-gray-500">
-                    পণ্য পেজে "AI দিয়ে অর্ডার করুন" বাটন, এজেন্টের ব্যক্তিত্ব, টোন ও অর্ডার গ্রহণের নীতিমালা নিয়ন্ত্রণ করুন
+                    Configure the "Order with AI" button on product pages, agent persona, conversation tone, and ordering policies
                   </p>
                 </div>
               </div>
 
               <div className="flex items-center gap-2">
-                <span className="text-xs font-semibold text-gray-500">এজেন্ট স্ট্যাটাস:</span>
+                <span className="text-xs font-semibold text-gray-500">Agent Status:</span>
                 <span
                   className={`text-xs font-bold px-2.5 py-1 rounded-full ${
                     config.isOrderAgentEnabled
@@ -976,7 +1086,7 @@ export default function AiSettingsPage() {
                       : "bg-gray-100 text-gray-600 border border-gray-200"
                   }`}
                 >
-                  {config.isOrderAgentEnabled ? "● সক্রিয় (Active)" : "○ বন্ধ (Disabled)"}
+                  {config.isOrderAgentEnabled ? "● Active" : "○ Disabled"}
                 </span>
               </div>
             </div>
@@ -985,7 +1095,7 @@ export default function AiSettingsPage() {
               {/* Button Text */}
               <div>
                 <label className="block text-xs font-bold text-gray-700 mb-1">
-                  পণ্য পেজের বাটন টেক্সট (Button Label)
+                  Product Page Button Label
                 </label>
                 <input
                   type="text"
@@ -996,18 +1106,18 @@ export default function AiSettingsPage() {
                       orderAgent: { ...p.orderAgent, buttonText: e.target.value },
                     }))
                   }
-                  placeholder="AI দিয়ে অর্ডার করুন"
+                  placeholder="Order with AI"
                   className="w-full px-3.5 py-2.5 bg-gray-50 border border-gray-300 rounded-xl text-sm font-semibold text-gray-900 focus:outline-none focus:ring-2 focus:ring-purple-600"
                 />
                 <p className="text-xs text-gray-400 mt-1">
-                  পণ্য বিবরণী পেজের "এখনই কিনুন" বাটনের পাশে এই টেক্সট প্রদর্শিত হবে।
+                  Displayed on the button next to "Buy Now" on product detail pages.
                 </p>
               </div>
 
               {/* Agent Persona Name */}
               <div>
                 <label className="block text-xs font-bold text-gray-700 mb-1">
-                  এজেন্টের নাম / ব্যক্তিত্ব (Agent Persona Name)
+                  Agent Persona Name
                 </label>
                 <input
                   type="text"
@@ -1022,14 +1132,14 @@ export default function AiSettingsPage() {
                   className="w-full px-3.5 py-2.5 bg-gray-50 border border-gray-300 rounded-xl text-sm font-semibold text-gray-900 focus:outline-none focus:ring-2 focus:ring-purple-600"
                 />
                 <p className="text-xs text-gray-400 mt-1">
-                  ড্রয়ারের শীর্ষে এবং চ্যাটে এই নামটি এজেন্টের পরিচয় হিসেবে থাকবে।
+                  Shown at the top of the drawer and in chat as the agent's identity.
                 </p>
               </div>
 
               {/* Agent Tone */}
               <div>
                 <label className="block text-xs font-bold text-gray-700 mb-1">
-                  কথাবার্তার ধরন / টোন (Agent Tone)
+                  Agent Tone
                 </label>
                 <select
                   value={config.orderAgent.agentTone}
@@ -1044,19 +1154,19 @@ export default function AiSettingsPage() {
                   }
                   className="w-full px-3.5 py-2.5 bg-gray-50 border border-gray-300 rounded-xl text-sm font-semibold text-gray-900 focus:outline-none focus:ring-2 focus:ring-purple-600"
                 >
-                  <option value="professional">মার্জিত ও পেশাদার (Professional - শ্রদ্ধাশীল ও প্রাতিষ্ঠানিক)</option>
-                  <option value="friendly">বন্ধুভাবাপন্ন (Friendly - আন্তরিক, উষ্ণ ও সাবলীল)</option>
-                  <option value="concise">সংক্ষিপ্ত ও দ্রুত (Concise - টু-দ্য-পয়েন্ট ও দ্রুত অর্ডার সম্পন্নকারী)</option>
+                  <option value="professional">Professional - Respectful, polished, and institutional</option>
+                  <option value="friendly">Friendly - Warm, welcoming, and conversational</option>
+                  <option value="concise">Concise - Direct, to-the-point, and fast order processing</option>
                 </select>
                 <p className="text-xs text-gray-400 mt-1">
-                  এজেন্ট ক্রেতার সাথে ঠিক কীভাবে কথা বলবে তা নির্ধারণ করুন।
+                  Define how the agent communicates with customers.
                 </p>
               </div>
 
               {/* Delivery & Payment Note */}
               <div>
                 <label className="block text-xs font-bold text-gray-700 mb-1">
-                  ডেলিভারি ও ক্যাশ অন ডেলিভারি নোট (Delivery & COD Note)
+                  Delivery & COD Note
                 </label>
                 <input
                   type="text"
@@ -1067,11 +1177,11 @@ export default function AiSettingsPage() {
                       orderAgent: { ...p.orderAgent, deliveryNote: e.target.value },
                     }))
                   }
-                  placeholder="ঢাকার ভেতরে ৳৭০, ঢাকার বাইরে ৳১৩০। ক্যাশ অন ডেলিভারি (COD)। ২-৪ কার্যদিবস।"
+                  placeholder="Inside Dhaka ৳70, Outside Dhaka ৳130. Cash on Delivery (COD). 2-4 business days."
                   className="w-full px-3.5 py-2.5 bg-gray-50 border border-gray-300 rounded-xl text-sm text-gray-900 focus:outline-none focus:ring-2 focus:ring-purple-600"
                 />
                 <p className="text-xs text-gray-400 mt-1">
-                  অর্ডার চ্যাটের সময় ডেলিভারি ও পেমেন্ট সংক্রান্ত তথ্যে এটি ব্যবহৃত হবে।
+                  Used in delivery and payment information during order chat.
                 </p>
               </div>
             </div>
@@ -1079,7 +1189,7 @@ export default function AiSettingsPage() {
             {/* Custom Guidelines / Prompt Extra */}
             <div>
               <label className="block text-xs font-bold text-gray-700 mb-1">
-                অর্ডার এজেন্টের বিশেষ নিয়মাবলী (Custom Order Taking Guidelines)
+                Custom Order Taking Guidelines
               </label>
               <textarea
                 rows={3}
@@ -1090,11 +1200,11 @@ export default function AiSettingsPage() {
                     orderAgent: { ...p.orderAgent, promptExtra: e.target.value },
                   }))
                 }
-                placeholder="যেমন: কোনো কাস্টমার একাধিক খেলনা চাইলে তাকে ডিসকাউন্ট বা বিশেষ অফারের কথা বলুন। সবসময় নিশ্চিত হোন ফোন নম্বরটি সঠিক।"
+                placeholder="e.g. If customer asks for multiple toys, mention bundle discounts or special offers. Always verify the phone number is correct."
                 className="w-full px-3.5 py-2.5 bg-gray-50 border border-gray-300 rounded-xl text-sm text-gray-900 focus:outline-none focus:ring-2 focus:ring-purple-600"
               />
               <p className="text-xs text-gray-400 mt-1">
-                এই বিশেষ নিয়মগুলো সরাসরি অর্ডার এজেন্টের সিস্টেম প্রম্পটের সাথে যুক্ত হবে।
+                These custom rules are directly appended to the order agent's system prompt.
               </p>
             </div>
 
@@ -1102,10 +1212,10 @@ export default function AiSettingsPage() {
             <div className="pt-2 border-t border-gray-100 flex items-center justify-between">
               <div>
                 <p className="text-xs font-bold text-gray-900">
-                  সরাসরি অর্ডার তৈরি (Auto-Create Store Order)
+                  Auto-Create Store Order
                 </p>
                 <p className="text-xs text-gray-500">
-                  গ্রাহক কনফার্ম করলে তাৎক্ষণিক ডাটাবেসে অর্ডার তৈরি ও ইনভেন্টরি লক করবে
+                  Instantly create order in database and lock inventory upon customer confirmation
                 </p>
               </div>
               <label className="relative inline-flex items-center cursor-pointer shrink-0 ml-3">
@@ -1134,16 +1244,16 @@ export default function AiSettingsPage() {
                 </div>
                 <div>
                   <h2 className="text-base font-bold text-gray-900">
-                    ওয়েবসাইট চ্যাটবট কনফিগারেশন (Website Chatbot Configuration)
+                    Website Chatbot Configuration
                   </h2>
                   <p className="text-xs text-gray-500">
-                    গ্রাহকদের জন্য ফ্লোটিং AI লাইভ চ্যাটবটের লুক, ব্র্যান্ডিং, প্রশ্নের অপশন ও পলিসি সাজান
+                    Customize appearance, branding, quick questions, and policies for the floating live chatbot
                   </p>
                 </div>
               </div>
 
               <div className="flex items-center gap-2">
-                <span className="text-xs font-semibold text-gray-500">চ্যাটবট স্ট্যাটাস:</span>
+                <span className="text-xs font-semibold text-gray-500">Chatbot Status:</span>
                 <span
                   className={`text-xs font-bold px-2.5 py-1 rounded-full ${
                     config.isChatbotEnabled
@@ -1151,26 +1261,26 @@ export default function AiSettingsPage() {
                       : "bg-gray-100 text-gray-600 border border-gray-200"
                   }`}
                 >
-                  {config.isChatbotEnabled ? "● সক্রিয় (Active)" : "○ বন্ধ (Disabled)"}
+                  {config.isChatbotEnabled ? "● Active" : "○ Disabled"}
                 </span>
               </div>
             </div>
 
             {/* Layout: Settings on Left, Live Preview on Right */}
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-              {/* Form Controls (8 cols on lg) */}
+              {/* Form Controls (7 cols on lg) */}
               <div className="lg:col-span-7 space-y-5">
                 {/* 1. Basic Info */}
                 <div className="space-y-4">
                   <h3 className="text-xs font-bold uppercase tracking-wider text-purple-700 flex items-center gap-1.5">
                     <Bot size={14} />
-                    <span>১. পরিচয় ও বেসিক সেটিংস</span>
+                    <span>1. Identity & Basic Settings</span>
                   </h3>
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
                     <div>
                       <label className="block text-xs font-bold text-gray-700 mb-1">
-                        চ্যাটবটের নাম (Bot Name)
+                        Bot Name
                       </label>
                       <input
                         type="text"
@@ -1188,7 +1298,7 @@ export default function AiSettingsPage() {
 
                     <div>
                       <label className="block text-xs font-bold text-gray-700 mb-1">
-                        লঞ্চার বাটন টেক্সট (Badge Text)
+                        Launcher Badge Text
                       </label>
                       <input
                         type="text"
@@ -1208,7 +1318,7 @@ export default function AiSettingsPage() {
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
                     <div>
                       <label className="block text-xs font-bold text-gray-700 mb-1">
-                        ইনপুট প্লেসহোল্ডার (Input Placeholder)
+                        Input Placeholder
                       </label>
                       <input
                         type="text"
@@ -1219,14 +1329,14 @@ export default function AiSettingsPage() {
                             chatbot: { ...p.chatbot, placeholder: e.target.value },
                           }))
                         }
-                        placeholder="খেলনা খুঁজুন বা প্রশ্ন লিখুন..."
+                        placeholder="Search toys or type a question..."
                         className="w-full px-3.5 py-2.5 bg-gray-50 border border-gray-300 rounded-xl text-sm text-gray-900 focus:outline-none focus:ring-2 focus:ring-purple-600"
                       />
                     </div>
 
                     <div>
                       <label className="block text-xs font-bold text-gray-700 mb-1">
-                        স্ক্রিনে অবস্থান (Position)
+                        Screen Position
                       </label>
                       <select
                         value={config.chatbot.position}
@@ -1241,8 +1351,8 @@ export default function AiSettingsPage() {
                         }
                         className="w-full px-3.5 py-2.5 bg-gray-50 border border-gray-300 rounded-xl text-sm text-gray-900 focus:outline-none focus:ring-2 focus:ring-purple-600"
                       >
-                        <option value="bottom-right">নিচে ডান পাশে (Bottom-Right)</option>
-                        <option value="bottom-left">নিচে বাম পাশে (Bottom-Left)</option>
+                        <option value="bottom-right">Bottom-Right</option>
+                        <option value="bottom-left">Bottom-Left</option>
                       </select>
                     </div>
                   </div>
@@ -1252,7 +1362,7 @@ export default function AiSettingsPage() {
                 <div className="space-y-2 pt-2 border-t border-gray-100">
                   <h3 className="text-xs font-bold uppercase tracking-wider text-purple-700 flex items-center gap-1.5">
                     <Palette size={14} />
-                    <span>২. চ্যাটবটের থিম কালার (Primary Accent)</span>
+                    <span>2. Chatbot Theme Color (Primary Accent)</span>
                   </h3>
 
                   <div className="flex flex-wrap items-center gap-2 pt-1">
@@ -1316,10 +1426,10 @@ export default function AiSettingsPage() {
                 {/* 3. Welcome Message */}
                 <div className="space-y-1.5 pt-2 border-t border-gray-100">
                   <label className="block text-xs font-bold uppercase tracking-wider text-purple-700">
-                    ৩. স্বাগতম বার্তা (Welcome Greeting)
+                    3. Welcome Greeting
                   </label>
                   <p className="text-xs text-gray-500">
-                    চ্যাটবক্স ওপেন করার সাথে সাথে কাস্টমার এই প্রারম্ভিক বার্তাটি দেখতে পাবেন
+                    Customers see this initial greeting as soon as the chatbox is opened
                   </p>
                   <textarea
                     rows={3}
@@ -1330,7 +1440,7 @@ export default function AiSettingsPage() {
                         chatbot: { ...p.chatbot, welcomeMessage: e.target.value },
                       }))
                     }
-                    placeholder="হ্যালো! Toy Hourse এ আপনাকে স্বাগতম..."
+                    placeholder="Hello! Welcome to Toy Hourse..."
                     className="w-full px-3.5 py-2.5 bg-gray-50 border border-gray-300 rounded-xl text-sm text-gray-900 focus:outline-none focus:ring-2 focus:ring-purple-600"
                   />
                 </div>
@@ -1338,10 +1448,10 @@ export default function AiSettingsPage() {
                 {/* 4. Quick Prompts */}
                 <div className="space-y-2 pt-2 border-t border-gray-100">
                   <label className="block text-xs font-bold uppercase tracking-wider text-purple-700">
-                    ৪. কুইক প্রম্পট প্রশ্নসমূহ (Quick Prompt Chips)
+                    4. Quick Prompt Chips
                   </label>
                   <p className="text-xs text-gray-500">
-                    গ্রাহক এক ক্লিকে সহজে প্রশ্ন করতে পারে এমন কিছু গুরুত্বপূর্ণ প্রশ্ন যোগ করুন
+                    Add common questions that customers can ask with a single click
                   </p>
 
                   <div className="flex flex-wrap gap-2 pt-1">
@@ -1355,7 +1465,7 @@ export default function AiSettingsPage() {
                           type="button"
                           onClick={() => handleRemovePrompt(idx)}
                           className="text-purple-400 hover:text-red-600 p-0.5 rounded-full hover:bg-purple-100 transition-colors cursor-pointer"
-                          title="মুছে ফেলুন"
+                          title="Delete"
                         >
                           <Trash2 size={13} />
                         </button>
@@ -1375,7 +1485,7 @@ export default function AiSettingsPage() {
                           handleAddPrompt();
                         }
                       }}
-                      placeholder="নতুন প্রশ্ন লিখুন (যেমন: 💳 ক্যাশ অন ডেলিভারি আছে?)"
+                      placeholder="Enter new question (e.g. 💳 Is Cash on Delivery available?)"
                       className="flex-1 px-3.5 py-2 bg-gray-50 border border-gray-300 rounded-xl text-xs sm:text-sm text-gray-900 focus:outline-none focus:ring-2 focus:ring-purple-600"
                     />
                     <button
@@ -1384,7 +1494,7 @@ export default function AiSettingsPage() {
                       className="px-4 py-2 bg-purple-600 hover:bg-purple-700 text-white rounded-xl text-xs font-bold transition-colors cursor-pointer flex items-center gap-1 shrink-0"
                     >
                       <Plus size={14} />
-                      <span>যোগ করুন</span>
+                      <span>Add</span>
                     </button>
                   </div>
                 </div>
@@ -1393,16 +1503,16 @@ export default function AiSettingsPage() {
                 <div className="space-y-3.5 pt-2 border-t border-gray-100">
                   <h3 className="text-xs font-bold uppercase tracking-wider text-purple-700 flex items-center gap-1.5">
                     <Truck size={14} />
-                    <span>৫. ডেলিভারি ও পলিসি তথ্য (AI এর জন্য নির্দেশনা)</span>
+                    <span>5. Delivery & Policy Information (AI Instructions)</span>
                   </h3>
                   <p className="text-xs text-gray-500">
-                    চ্যাটবট স্বয়ংক্রিয়ভাবে কাস্টমারকে এই চার্জ ও পলিসি জানিয়ে সহায়তা করবে
+                    The chatbot automatically uses these charges and policies to assist customers
                   </p>
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
                     <div>
                       <label className="block text-xs font-bold text-gray-700 mb-1">
-                        ঢাকা সিটির ভেতরে ডেলিভারি চার্জ (টাকা)
+                        Delivery Charge Inside Dhaka (BDT)
                       </label>
                       <input
                         type="number"
@@ -1423,7 +1533,7 @@ export default function AiSettingsPage() {
 
                     <div>
                       <label className="block text-xs font-bold text-gray-700 mb-1">
-                        ঢাকার বাইরে ডেলিভারি চার্জ (টাকা)
+                        Delivery Charge Outside Dhaka (BDT)
                       </label>
                       <input
                         type="number"
@@ -1446,7 +1556,7 @@ export default function AiSettingsPage() {
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
                     <div>
                       <label className="block text-xs font-bold text-gray-700 mb-1">
-                        ডেলিভারি সময়সীমা (Delivery Time)
+                        Delivery Timeframe
                       </label>
                       <input
                         type="text"
@@ -1457,7 +1567,7 @@ export default function AiSettingsPage() {
                             chatbot: { ...p.chatbot, deliveryTime: e.target.value },
                           }))
                         }
-                        placeholder="ঢাকা সিটির ভেতরে ২৪-৪৮ ঘণ্টা, ঢাকার বাইরে ২-৩ দিন"
+                        placeholder="Inside Dhaka 24-48 hours, Outside Dhaka 2-3 days"
                         className="w-full px-3.5 py-2 bg-gray-50 border border-gray-300 rounded-xl text-sm text-gray-900 focus:outline-none focus:ring-2 focus:ring-purple-600"
                       />
                     </div>
@@ -1465,7 +1575,7 @@ export default function AiSettingsPage() {
                     <div>
                       <label className="block text-xs font-bold text-gray-700 mb-1 flex items-center gap-1">
                         <Phone size={12} className="text-purple-600" />
-                        <span>কাস্টমার হেল্পলাইন ফোন (Customer Hotline)</span>
+                        <span>Customer Helpline Phone (Hotline)</span>
                       </label>
                       <input
                         type="text"
@@ -1484,7 +1594,7 @@ export default function AiSettingsPage() {
 
                   <div>
                     <label className="block text-xs font-bold text-gray-700 mb-1">
-                      রিটার্ন ও রিপ্লেসমেন্ট পলিসি (Return Policy)
+                      Return & Replacement Policy
                     </label>
                     <input
                       type="text"
@@ -1495,7 +1605,7 @@ export default function AiSettingsPage() {
                           chatbot: { ...p.chatbot, returnPolicy: e.target.value },
                         }))
                       }
-                      placeholder="৭ দিনের সহজ রিটার্ন ও রিপ্লেসমেন্ট পলিসি"
+                      placeholder="7-day easy return and replacement policy"
                       className="w-full px-3.5 py-2 bg-gray-50 border border-gray-300 rounded-xl text-sm text-gray-900 focus:outline-none focus:ring-2 focus:ring-purple-600"
                     />
                   </div>
@@ -1507,9 +1617,9 @@ export default function AiSettingsPage() {
                 <div className="flex items-center justify-between mb-3">
                   <div className="flex items-center gap-1.5 text-xs font-bold text-slate-700">
                     <Eye size={14} className="text-purple-600" />
-                    <span>লাইভ প্রিভিউ (Live Preview)</span>
+                    <span>Live Preview</span>
                   </div>
-                  <span className="text-[10px] text-slate-400 font-medium">রিয়েলটাইম আপডেট</span>
+                  <span className="text-[10px] text-slate-400 font-medium">Realtime Updates</span>
                 </div>
 
                 {/* Preview Tab Selector */}
@@ -1523,7 +1633,7 @@ export default function AiSettingsPage() {
                         : "text-slate-600 hover:text-slate-900"
                     }`}
                   >
-                    ওয়েবসাইট চ্যাটবট
+                    Website Chatbot
                   </button>
                   <button
                     type="button"
@@ -1534,7 +1644,7 @@ export default function AiSettingsPage() {
                         : "text-slate-600 hover:text-slate-900"
                     }`}
                   >
-                    AI অর্ডার ড্রয়ার
+                    AI Order Drawer
                   </button>
                 </div>
 
@@ -1562,7 +1672,7 @@ export default function AiSettingsPage() {
                               </span>
                             </div>
                             <p className="text-[10px] text-slate-300 leading-none mt-0.5">
-                              তাৎক্ষণিক উত্তর
+                              Instant reply
                             </p>
                           </div>
                         </div>
@@ -1582,11 +1692,11 @@ export default function AiSettingsPage() {
                         <div className="p-3 rounded-xl bg-purple-50/60 border border-purple-100 text-slate-700 space-y-1.5">
                           <p className="font-bold text-[11px] text-purple-900 flex items-center gap-1">
                             <Sparkles size={12} className="text-purple-600" />
-                            <span>{config.chatbot.botName || "Toy Hourse AI"} এ স্বাগতম!</span>
+                            <span>Welcome to {config.chatbot.botName || "Toy Hourse AI"}!</span>
                           </p>
-                          <p className="text-[11px] text-slate-600 leading-relaxed font-bengali">
+                          <p className="text-[11px] text-slate-600 leading-relaxed">
                             {config.chatbot.welcomeMessage ||
-                              "হ্যালো! Toy Hourse এ আপনাকে স্বাগতম..."}
+                              "Hello! Welcome to Toy Hourse..."}
                           </p>
                         </div>
 
@@ -1594,7 +1704,7 @@ export default function AiSettingsPage() {
                         {config.chatbot.quickPrompts.length > 0 && (
                           <div className="space-y-1.5 pt-1">
                             <p className="text-[10px] font-bold text-slate-400 uppercase">
-                              সচরাচর জিজ্ঞাসিত প্রশ্ন:
+                              Frequently Asked Questions:
                             </p>
                             <div className="flex flex-wrap gap-1">
                               {config.chatbot.quickPrompts.slice(0, 4).map((q, idx) => (
@@ -1618,7 +1728,7 @@ export default function AiSettingsPage() {
                             AI
                           </div>
                           <div className="bg-white border border-slate-200 px-3 py-2 rounded-xl rounded-tl-xs shadow-2xs text-[11px] text-slate-800 space-y-1">
-                            <p>অবশ্যই! আমাদের সবথেকে জনপ্রিয় কিছু খেলনা দেখতে পারেন:</p>
+                            <p>Certainly! Here are some of our most popular toys:</p>
                             <div className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-purple-50 text-purple-700 font-bold text-[10px] border border-purple-200">
                               <span>Electric Little Duck</span>
                               <span>↗</span>
@@ -1631,7 +1741,7 @@ export default function AiSettingsPage() {
                       <div className="p-2.5 bg-white border-t border-slate-100">
                         <div className="flex items-center gap-1.5 bg-slate-50 border border-slate-200 rounded-xl px-2.5 py-1.5 text-xs text-slate-400">
                           <span className="flex-1 truncate text-[11px]">
-                            {config.chatbot.placeholder || "খেলনা খুঁজুন বা প্রশ্ন লিখুন..."}
+                            {config.chatbot.placeholder || "Search toys or type a question..."}
                           </span>
                           <div
                             className="w-6 h-6 rounded-lg flex items-center justify-center text-white shrink-0 text-[10px]"
@@ -1646,7 +1756,7 @@ export default function AiSettingsPage() {
                     {/* Mock Floating Trigger Launcher */}
                     <div className="mt-4 pt-3 border-t border-slate-200 flex items-center justify-between">
                       <div className="text-[11px] font-semibold text-slate-600">
-                        ওয়েবসাইটে ফ্লোটিং বাটন:
+                        Floating button on website:
                       </div>
                       <div className="flex items-center gap-2">
                         <span className="text-[11px] font-bold bg-white text-slate-800 px-2.5 py-1 rounded-full border border-slate-200 shadow-2xs">
@@ -1666,11 +1776,11 @@ export default function AiSettingsPage() {
                     {/* Mock Order Button on Product Page */}
                     <div className="mb-3 p-3 bg-white rounded-xl border border-slate-200 shadow-xs">
                       <p className="text-[10px] text-slate-400 font-bold uppercase mb-1.5">
-                        প্রোডাক্ট পেজের বাটন প্রিভিউ:
+                        Product Page Button Preview:
                       </p>
                       <div className="w-full py-2.5 bg-black text-white font-bold rounded-xl flex items-center justify-center gap-2 text-xs shadow-xs">
                         <Sparkles size={14} className="text-white" />
-                        <span>{config.orderAgent.buttonText || "AI দিয়ে অর্ডার করুন"}</span>
+                        <span>{config.orderAgent.buttonText || "Order with AI"}</span>
                       </div>
                     </div>
 
@@ -1692,7 +1802,7 @@ export default function AiSettingsPage() {
                               </span>
                             </div>
                             <p className="text-[10px] text-slate-300 leading-none mt-0.5">
-                              টোন: {config.orderAgent.agentTone}
+                              Tone: {config.orderAgent.agentTone}
                             </p>
                           </div>
                         </div>
@@ -1703,8 +1813,8 @@ export default function AiSettingsPage() {
                       <div className="flex-1 p-3 overflow-y-auto space-y-2.5 bg-neutral-50/50 text-xs">
                         {/* Bot greeting turn */}
                         <div className="bg-white border border-neutral-200 p-2.5 rounded-xl rounded-tl-xs shadow-2xs space-y-1">
-                          <p className="text-neutral-800 leading-relaxed font-bengali">
-                            আসসালামু আলাইকুম! "{config.storeName}"-এ স্বাগতম। আপনি "Electric Little Duck" পণ্যটি দেখছেন। অর্ডার করতে অনুগ্রহ করে আপনার ১১ ডিজিটের মোবাইল নম্বরটি লিখুন।
+                          <p className="text-neutral-800 leading-relaxed">
+                            Hello! Welcome to "{config.storeName}". You are viewing "Electric Little Duck". To place an order, please enter your 11-digit mobile number.
                           </p>
                         </div>
 
@@ -1717,15 +1827,15 @@ export default function AiSettingsPage() {
 
                         {/* Bot tone response */}
                         <div className="bg-white border border-neutral-200 p-2.5 rounded-xl rounded-tl-xs shadow-2xs space-y-1">
-                          <p className="text-neutral-800 leading-relaxed font-bengali">
+                          <p className="text-neutral-800 leading-relaxed">
                             {config.orderAgent.agentTone === "friendly"
-                              ? "অনেক ধন্যবাদ ভাই/আপু! আপনার সুন্দর নামটি ও ডেলিভারি ঠিকানা দিন, দ্রুত পাঠিয়ে দিচ্ছি।"
+                              ? "Thank you so much! Please provide your name and delivery address, and we'll dispatch it quickly."
                               : config.orderAgent.agentTone === "concise"
-                              ? "ধন্যবাদ। এবার আপনার ডেলিভারি ঠিকানা লিখুন।"
-                              : "ধন্যবাদ। অনুগ্রহ করে আপনার নাম ও পূর্ণ ডেলিভারি ঠিকানা (বাসা/রোড নম্বর, এলাকা ও জেলা) লিখুন।"}
+                              ? "Thank you. Now please enter your delivery address."
+                              : "Thank you. Please enter your full name and complete delivery address (house/road number, area, and district)."}
                           </p>
                           <div className="text-[10px] text-neutral-500 bg-neutral-100 p-1.5 rounded-md mt-1 border border-neutral-200">
-                            🚚 {config.orderAgent.deliveryNote || "ঢাকার ভেতরে ৳৭০, ঢাকার বাইরে ৳১৩০। Cash on Delivery।"}
+                            🚚 {config.orderAgent.deliveryNote || "Inside Dhaka ৳70, Outside Dhaka ৳130. Cash on Delivery (COD)."}
                           </div>
                         </div>
                       </div>
@@ -1734,7 +1844,7 @@ export default function AiSettingsPage() {
                       <div className="p-2.5 bg-white border-t border-neutral-100">
                         <div className="flex items-center gap-1.5 bg-neutral-50 border border-neutral-200 rounded-xl px-2.5 py-1.5 text-xs text-neutral-400">
                           <span className="flex-1 truncate text-[11px]">
-                            আপনার ঠিকানা লিখুন...
+                            Enter your address...
                           </span>
                           <div className="w-6 h-6 rounded-lg bg-neutral-900 flex items-center justify-center text-white shrink-0 text-[10px]">
                             ➤
@@ -1759,10 +1869,10 @@ export default function AiSettingsPage() {
               {saving ? (
                 <>
                   <div className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" />
-                  <span>সংরক্ষণ হচ্ছে...</span>
+                  <span>Saving...</span>
                 </>
               ) : (
-                <span>সেটিংস সেভ করুন</span>
+                <span>Save Settings</span>
               )}
             </button>
           </div>
@@ -1771,4 +1881,3 @@ export default function AiSettingsPage() {
     </div>
   );
 }
-

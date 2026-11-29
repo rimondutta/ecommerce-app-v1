@@ -34,7 +34,7 @@ export default function AdminMobileSidebar({ isOpen, onClose }: AdminMobileSideb
     { name: "Pixel Settings", href: "/admin/settings/pixel", icon: BarChart2 },
     { name: "Shipping Settings", href: "/admin/settings/shipping", icon: Truck },
     { name: "Courier APIs", href: "/admin/settings/couriers", icon: Package },
-    { name: "AI সেটিংস", href: "/admin/settings/ai", icon: Sparkles },
+    { name: "AI Settings", href: "/admin/settings/ai", icon: Sparkles },
   ]
 
   const isActive = (href: string) => {
