@@ -45,7 +45,7 @@ export async function POST(req: NextRequest) {
 
   try {
     const rawBody = await req.text();
-    const stripe = new Stripe(stripeSecretKey, { apiVersion: '2026-10-28.endive' });
+    const stripe = new Stripe(stripeSecretKey);
 
     event = stripe.webhooks.constructEvent(rawBody, signature, webhookSecret);
   } catch (err: unknown) {
