@@ -5,6 +5,8 @@ const ALGORITHM = 'aes-256-gcm';
 const IV_LENGTH = 12; // Standard for GCM
 const AUTH_TAG_LENGTH = 16;
 
+const APP_FALLBACK_SALT = 'toy-hourse-ecommerce-ai-settings-secret-salt-2026';
+
 function getKey(): Buffer {
   const envKey = cleanEnv(process.env.AI_SETTINGS_ENCRYPTION_KEY);
   if (envKey) {
@@ -13,11 +15,14 @@ function getKey(): Buffer {
     }
     return crypto.createHash('sha256').update(envKey).digest();
   }
-  // Fallback to NEXTAUTH_SECRET if custom key not set in env
-  const fallbackKey = cleanEnv(process.env.NEXTAUTH_SECRET);
-  if (!fallbackKey) {
-    throw new Error('Encryption key missing: Neither AI_SETTINGS_ENCRYPTION_KEY nor NEXTAUTH_SECRET is configured in environment.');
-  }
+  // Fallback to NEXTAUTH_SECRET, AUTH_SECRET, JWT_SECRET, or deterministic app fallback
+  const fallbackKey =
+    cleanEnv(process.env.NEXTAUTH_SECRET) ||
+    cleanEnv(process.env.AUTH_SECRET) ||
+    cleanEnv(process.env.JWT_SECRET) ||
+    cleanEnv(process.env.SECRET) ||
+    APP_FALLBACK_SALT;
+
   return crypto.createHash('sha256').update(fallbackKey).digest();
 }
 
@@ -47,6 +52,11 @@ function getCandidateKeys(): Buffer[] {
 
   addVariants(process.env.AI_SETTINGS_ENCRYPTION_KEY);
   addVariants(process.env.NEXTAUTH_SECRET);
+  addVariants(process.env.AUTH_SECRET);
+  addVariants(process.env.JWT_SECRET);
+  addVariants(process.env.SECRET);
+  // Add deterministic app fallback key
+  addVariants(APP_FALLBACK_SALT);
 
   return keys;
 }

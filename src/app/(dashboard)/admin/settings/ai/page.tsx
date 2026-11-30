@@ -250,6 +250,27 @@ export default function AiSettingsPage() {
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Failed to save settings");
+      if (data.settings) {
+        setConfig((prev) => ({
+          ...prev,
+          ...data.settings,
+          gemini: {
+            ...prev.gemini,
+            ...(data.settings.gemini || {}),
+            apiKey: data.settings.gemini?.apiKey || prev.gemini.apiKey || "",
+          },
+          openrouter: {
+            ...prev.openrouter,
+            ...(data.settings.openrouter || {}),
+            apiKey: data.settings.openrouter?.apiKey || prev.openrouter.apiKey || "",
+          },
+          custom: {
+            ...prev.custom,
+            ...(data.settings.custom || {}),
+            apiKey: data.settings.custom?.apiKey || prev.custom.apiKey || "",
+          },
+        }));
+      }
       showToast("AI settings saved successfully!");
     } catch (err: unknown) {
       showToast(err instanceof Error ? err.message : "Error saving settings", "error");
@@ -529,11 +550,27 @@ export default function AiSettingsPage() {
                       <label className="block text-xs font-semibold text-gray-700">
                         Gemini API Key
                       </label>
-                      {config.gemini.isConfigured && (
-                        <span className="text-[10px] text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-md font-medium">
-                          ✓ Key Configured
-                        </span>
-                      )}
+                      <div className="flex items-center gap-2">
+                        {config.gemini.apiKey && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setConfig((p) => ({
+                                ...p,
+                                gemini: { ...p.gemini, apiKey: "" },
+                              }))
+                            }
+                            className="text-[10px] text-gray-500 hover:text-red-600 transition-colors font-medium cursor-pointer"
+                          >
+                            Clear Key
+                          </button>
+                        )}
+                        {config.gemini.isConfigured && (
+                          <span className="text-[10px] text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-md font-medium">
+                            ✓ Key Configured
+                          </span>
+                        )}
+                      </div>
                     </div>
                     <div className="relative">
                       <input
@@ -637,11 +674,27 @@ export default function AiSettingsPage() {
                       <label className="block text-xs font-semibold text-gray-700">
                         OpenRouter API Key
                       </label>
-                      {config.openrouter.isConfigured && (
-                        <span className="text-[10px] text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-md font-medium">
-                          ✓ Key Configured
-                        </span>
-                      )}
+                      <div className="flex items-center gap-2">
+                        {config.openrouter.apiKey && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setConfig((p) => ({
+                                ...p,
+                                openrouter: { ...p.openrouter, apiKey: "" },
+                              }))
+                            }
+                            className="text-[10px] text-gray-500 hover:text-red-600 transition-colors font-medium cursor-pointer"
+                          >
+                            Clear Key
+                          </button>
+                        )}
+                        {config.openrouter.isConfigured && (
+                          <span className="text-[10px] text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-md font-medium">
+                            ✓ Key Configured
+                          </span>
+                        )}
+                      </div>
                     </div>
                     <div className="relative">
                       <input
@@ -770,11 +823,27 @@ export default function AiSettingsPage() {
                         <label className="block text-xs font-semibold text-gray-700">
                           Custom API Key
                         </label>
-                        {config.custom.isConfigured && (
-                          <span className="text-[10px] text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-md font-medium">
-                            ✓ Key Configured
-                          </span>
-                        )}
+                        <div className="flex items-center gap-2">
+                          {config.custom.apiKey && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setConfig((p) => ({
+                                  ...p,
+                                  custom: { ...p.custom, apiKey: "" },
+                                }))
+                              }
+                              className="text-[10px] text-gray-500 hover:text-red-600 transition-colors font-medium cursor-pointer"
+                            >
+                              Clear Key
+                            </button>
+                          )}
+                          {config.custom.isConfigured && (
+                            <span className="text-[10px] text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-md font-medium">
+                              ✓ Key Configured
+                            </span>
+                          )}
+                        </div>
                       </div>
                       <div className="relative">
                         <input

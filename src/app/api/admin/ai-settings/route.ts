@@ -26,6 +26,10 @@ export async function GET() {
     const openrouterDecrypted = decryptApiKey(settings.openrouter?.apiKey);
     const customDecrypted = decryptApiKey(settings.custom?.apiKey);
 
+    const resolvedGeminiKey = geminiDecrypted || cleanEnv(process.env.GEMINI_API_KEY) || '';
+    const resolvedOpenrouterKey = openrouterDecrypted || cleanEnv(process.env.OPENROUTER_API_KEY) || '';
+    const resolvedCustomKey = customDecrypted || '';
+
     const safeSettings = {
       isChatbotEnabled: settings.isChatbotEnabled !== false,
       isOrderAgentEnabled: Boolean(settings.isOrderAgentEnabled),
@@ -33,20 +37,20 @@ export async function GET() {
       activeProvider: settings.activeProvider || 'gemini',
       fallbackProvider: settings.fallbackProvider || 'none',
       gemini: {
-        apiKey: geminiDecrypted || '',
-        isConfigured: Boolean(geminiDecrypted || cleanEnv(process.env.GEMINI_API_KEY)),
+        apiKey: resolvedGeminiKey,
+        isConfigured: Boolean(resolvedGeminiKey),
         model: settings.gemini?.model || 'gemini-3-flash-preview',
         hasEnvFallback: Boolean(cleanEnv(process.env.GEMINI_API_KEY)),
       },
       openrouter: {
-        apiKey: openrouterDecrypted || '',
-        isConfigured: Boolean(openrouterDecrypted || cleanEnv(process.env.OPENROUTER_API_KEY)),
+        apiKey: resolvedOpenrouterKey,
+        isConfigured: Boolean(resolvedOpenrouterKey),
         model: settings.openrouter?.model || 'openrouter/free',
         hasEnvFallback: Boolean(cleanEnv(process.env.OPENROUTER_API_KEY)),
       },
       custom: {
-        apiKey: customDecrypted || '',
-        isConfigured: Boolean(customDecrypted),
+        apiKey: resolvedCustomKey,
+        isConfigured: Boolean(resolvedCustomKey),
         model: settings.custom?.model || 'gpt-4o-mini',
         baseUrl: settings.custom?.baseUrl || '',
         headers: settings.custom?.headers || '',
@@ -116,53 +120,56 @@ export async function PUT(req: Request) {
 
     const existingSettings = (await AiSettings.findOne({ key: 'global' })) as IAiSettings | null;
 
-    // Resolve Gemini Key: If unchanged, keep existing; if new string provided, encrypt; if cleared, empty
+    // Resolve Gemini Key: If unchanged or blank, preserve existing key; only update if new key provided; if clear explicitly requested, empty
     let geminiEncryptedKey = existingSettings?.gemini?.apiKey || '';
     if (typeof body.gemini?.apiKey === 'string') {
       const incoming = body.gemini.apiKey.trim();
-      const existingDecrypted = decryptApiKey(existingSettings?.gemini?.apiKey);
-      if (!incoming) {
-        geminiEncryptedKey = '';
-      } else if (incoming.includes('@')) {
+      const existingDecrypted = decryptApiKey(existingSettings?.gemini?.apiKey) || cleanEnv(process.env.GEMINI_API_KEY);
+      if (incoming.includes('@')) {
         return NextResponse.json(
           { error: 'Invalid Gemini API Key: The submitted value looks like a browser login credential or email.' },
           { status: 400 }
         );
-      } else if (incoming !== existingDecrypted && !isMaskedKey(incoming)) {
+      }
+      if (body.gemini?.clearKey === true) {
+        geminiEncryptedKey = '';
+      } else if (incoming && incoming !== existingDecrypted && !isMaskedKey(incoming)) {
         geminiEncryptedKey = encryptApiKey(incoming);
       }
     }
 
-    // Resolve OpenRouter Key: If unchanged, keep existing; if new string provided, encrypt; if cleared, empty
+    // Resolve OpenRouter Key: If unchanged or blank, preserve existing key; only update if new key provided; if clear explicitly requested, empty
     let openrouterEncryptedKey = existingSettings?.openrouter?.apiKey || '';
     if (typeof body.openrouter?.apiKey === 'string') {
       const incoming = body.openrouter.apiKey.trim();
-      const existingDecrypted = decryptApiKey(existingSettings?.openrouter?.apiKey);
-      if (!incoming) {
-        openrouterEncryptedKey = '';
-      } else if (incoming.includes('@')) {
+      const existingDecrypted = decryptApiKey(existingSettings?.openrouter?.apiKey) || cleanEnv(process.env.OPENROUTER_API_KEY);
+      if (incoming.includes('@')) {
         return NextResponse.json(
           { error: 'Invalid OpenRouter API Key: The submitted value looks like a browser login credential or email.' },
           { status: 400 }
         );
-      } else if (incoming !== existingDecrypted && !isMaskedKey(incoming)) {
+      }
+      if (body.openrouter?.clearKey === true) {
+        openrouterEncryptedKey = '';
+      } else if (incoming && incoming !== existingDecrypted && !isMaskedKey(incoming)) {
         openrouterEncryptedKey = encryptApiKey(incoming);
       }
     }
 
-    // Resolve Custom Key: If unchanged, keep existing; if new string provided, encrypt; if cleared, empty
+    // Resolve Custom Key: If unchanged or blank, preserve existing key; only update if new key provided; if clear explicitly requested, empty
     let customEncryptedKey = existingSettings?.custom?.apiKey || '';
     if (typeof body.custom?.apiKey === 'string') {
       const incoming = body.custom.apiKey.trim();
       const existingDecrypted = decryptApiKey(existingSettings?.custom?.apiKey);
-      if (!incoming) {
-        customEncryptedKey = '';
-      } else if (incoming.includes('@')) {
+      if (incoming.includes('@')) {
         return NextResponse.json(
           { error: 'Invalid Custom API Key: The submitted value looks like a browser login credential or email.' },
           { status: 400 }
         );
-      } else if (incoming !== existingDecrypted && !isMaskedKey(incoming)) {
+      }
+      if (body.custom?.clearKey === true) {
+        customEncryptedKey = '';
+      } else if (incoming && incoming !== existingDecrypted && !isMaskedKey(incoming)) {
         customEncryptedKey = encryptApiKey(incoming);
       }
     }
@@ -233,10 +240,50 @@ export async function PUT(req: Request) {
 
     await invalidateCache('ai:order-agent:available').catch(() => {});
 
+    // Decrypt keys so the client immediately gets the sanitized, readable settings
+    const savedGeminiDecrypted = decryptApiKey(saved?.gemini?.apiKey);
+    const savedOpenrouterDecrypted = decryptApiKey(saved?.openrouter?.apiKey);
+    const savedCustomDecrypted = decryptApiKey(saved?.custom?.apiKey);
+
+    const safeSavedSettings = {
+      isChatbotEnabled: saved.isChatbotEnabled !== false,
+      isOrderAgentEnabled: Boolean(saved.isOrderAgentEnabled),
+      isSuggestionsEnabled: Boolean(saved.isSuggestionsEnabled),
+      activeProvider: saved.activeProvider || 'gemini',
+      fallbackProvider: saved.fallbackProvider || 'none',
+      gemini: {
+        apiKey: savedGeminiDecrypted || cleanEnv(process.env.GEMINI_API_KEY) || '',
+        isConfigured: Boolean(savedGeminiDecrypted || cleanEnv(process.env.GEMINI_API_KEY)),
+        model: saved.gemini?.model || 'gemini-3-flash-preview',
+        hasEnvFallback: Boolean(cleanEnv(process.env.GEMINI_API_KEY)),
+      },
+      openrouter: {
+        apiKey: savedOpenrouterDecrypted || cleanEnv(process.env.OPENROUTER_API_KEY) || '',
+        isConfigured: Boolean(savedOpenrouterDecrypted || cleanEnv(process.env.OPENROUTER_API_KEY)),
+        model: saved.openrouter?.model || 'openrouter/free',
+        hasEnvFallback: Boolean(cleanEnv(process.env.OPENROUTER_API_KEY)),
+      },
+      custom: {
+        apiKey: savedCustomDecrypted || '',
+        isConfigured: Boolean(savedCustomDecrypted),
+        model: saved.custom?.model || 'gpt-4o-mini',
+        baseUrl: saved.custom?.baseUrl || '',
+        headers: saved.custom?.headers || '',
+        temperature: saved.custom?.temperature ?? 0.3,
+        maxTokens: saved.custom?.maxTokens ?? 800,
+      },
+      storeName: saved.storeName || 'Toy Hourse',
+      systemPromptExtra: saved.systemPromptExtra || '',
+      globalTemperature: saved.globalTemperature ?? 0.15,
+      strictLanguage: saved.strictLanguage !== false,
+      orderAgent: saved.orderAgent,
+      chatbot: saved.chatbot,
+    };
+
     return NextResponse.json({
       success: true,
       message: 'AI settings saved successfully!',
-      settings: saved,
+      settings: safeSavedSettings,
     });
   } catch (error: unknown) {
     console.error('[PUT /api/admin/ai-settings] Error:', error);
