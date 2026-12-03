@@ -10,7 +10,7 @@
     "test": "node --test tests/security.test.mjs"
   },
   "dependencies": {
-    "@ai-sdk/openai": "^4.0.121",
+    "@ai-sdk/openai": "^4.0.126",
     "@ai-sdk/react": "^4.0.184",
     "@headlessui/react": "^2.2.10",
     "@react-pdf/renderer": "^4.9.0",
