@@ -6,28 +6,56 @@ function sleep(ms: number) {
 
 const DEFAULT_FREE_MODEL = 'openrouter/free';
 
-// Reliable fast free models for in-provider rotation when openrouter/free routes to a rate-limited/empty upstream
-const FREE_MODEL_FALLBACK_CHAIN = [
-  'baidu/ernie-5.5-flash-preview:free',
-  'nvidia/nemotron-3.5-lightning:free',
-  'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free',
-  'openrouter/free',
-];
-
 const DEPRECATED_SLUGS = new Set([
   'meta-llama/llama-3.3-70b-instruct:free',
   'google/gemini-2.0-flash-exp:free',
   'deepseek/deepseek-chat:free',
   'openrouter/auto:free',
   'google/gemini-flash-1.5',
+  'baidu/ernie-5.5-flash-preview:free',
+  'nvidia/nemotron-3.5-lightning:free',
 ]);
 
-/** Extracts a JSON object snippet if a reasoning block happens to contain one. */
+/** Extracts a valid JSON object snippet containing "reply" from raw text/reasoning. */
 function extractJsonFromText(text: string): string {
-  const start = text.indexOf('{');
-  const end = text.lastIndexOf('}');
-  if (start !== -1 && end > start) {
-    return text.slice(start, end + 1);
+  if (!text) return '';
+  for (let i = 0; i < text.length; i++) {
+    if (text[i] !== '{') continue;
+    let depth = 0;
+    let inString = false;
+    let escaped = false;
+    for (let j = i; j < text.length; j++) {
+      const ch = text[j];
+      if (escaped) {
+        escaped = false;
+        continue;
+      }
+      if (ch === '\\' && inString) {
+        escaped = true;
+        continue;
+      }
+      if (ch === '"') {
+        inString = !inString;
+        continue;
+      }
+      if (inString) continue;
+      if (ch === '{') depth++;
+      else if (ch === '}') {
+        depth--;
+        if (depth === 0) {
+          const candidate = text.slice(i, j + 1);
+          try {
+            const parsed = JSON.parse(candidate);
+            if (parsed && typeof parsed === 'object' && 'reply' in parsed) {
+              return candidate;
+            }
+          } catch {
+            // Try next opening brace
+          }
+          break;
+        }
+      }
+    }
   }
   return '';
 }
@@ -40,8 +68,8 @@ export class OpenRouterProvider implements AIProvider {
     this.apiKey = apiKey;
     const clean = (model || '').trim();
 
-    // Auto-correct deprecated or unavailable free slugs to an active free model
-    if (!clean || DEPRECATED_SLUGS.has(clean)) {
+    // Always use OpenRouter's free router slug for free-tier / deprecated models
+    if (!clean || clean.endsWith(':free') || DEPRECATED_SLUGS.has(clean)) {
       this.model = DEFAULT_FREE_MODEL;
     } else {
       this.model = clean;
@@ -65,16 +93,18 @@ export class OpenRouterProvider implements AIProvider {
         targetModel !== 'openrouter/auto' &&
         targetModel !== 'openrouter/free';
 
-      // OpenRouter free endpoints now enforce reasoning tokens; allocate enough max_tokens and keep effort low
-      const defaultMaxTokens = isFreeTier ? 2400 : 1200;
-      const effectiveMaxTokens = Math.max(options.maxTokens ?? defaultMaxTokens, isFreeTier ? 2000 : 400);
+      // Give reasoning models behind openrouter/free enough token headroom so they emit content instead of truncating at finish_reason="length"
+      const defaultMaxTokens = isFreeTier ? 2000 : 1200;
+      const effectiveMaxTokens = options.maxTokens ?? defaultMaxTokens;
 
-      const buildPayload = (includeReasoningEffort: boolean): Record<string, unknown> => ({
+      const buildPayload = (includeReasoningParam: boolean): Record<string, unknown> => ({
         model: targetModel,
         messages,
         temperature: options.temperature ?? 0.3,
         max_tokens: effectiveMaxTokens,
-        ...(isFreeTier && includeReasoningEffort ? { reasoning: { effort: 'low' } } : {}),
+        ...(isFreeTier && includeReasoningParam
+          ? { reasoning: { effort: 'minimal', exclude: true } }
+          : {}),
         ...(isPaidJsonCapable ? { response_format: { type: 'json_object' } } : {}),
       });
 
@@ -84,7 +114,7 @@ export class OpenRouterProvider implements AIProvider {
           headers: {
             'Content-Type': 'application/json',
             Authorization: `Bearer ${this.apiKey}`,
-            'HTTP-Referer': 'https://toyhourse.com',
+            'HTTP-Referer': 'https://toyhourse.shop',
             'X-Title': 'Toy Hourse AI Assistant',
           },
           body: JSON.stringify(buildPayload(includeReasoningEffort)),
@@ -154,9 +184,9 @@ export class OpenRouterProvider implements AIProvider {
         }
       }
 
-      if (!content || !String(content).trim()) {
+      if (!content || !String(content).trim() || /^\{?\s*and ending with\s*\}?$/i.test(String(content).trim())) {
         const snippet = JSON.stringify(choice || data).slice(0, 250);
-        throw new Error(`OpenRouter returned an empty response. Choice: ${snippet}`);
+        throw new Error(`OpenRouter returned an empty/invalid response. Choice: ${snippet}`);
       }
 
       return String(content).trim();
@@ -175,7 +205,7 @@ export class OpenRouterProvider implements AIProvider {
       throw new Error('OpenRouter API key is not configured');
     }
 
-    const totalBudgetMs = options.timeoutMs ?? 24000;
+    const totalBudgetMs = options.timeoutMs ?? 20000;
     const deadline = Date.now() + totalBudgetMs;
 
     const messages: Array<{ role: string; content: string }> = [];
@@ -183,7 +213,7 @@ export class OpenRouterProvider implements AIProvider {
       let sysContent = options.system;
       if (options.jsonMode) {
         sysContent +=
-          '\n\nCRITICAL: You MUST respond ONLY with a valid JSON object starting with { and ending with }. Do not output markdown code blocks, notes, or any text outside the JSON.';
+          '\n\nCRITICAL: Respond with ONLY a single valid raw JSON object. Do not output markdown code blocks or any text outside the JSON object.';
       }
       messages.push({ role: 'system', content: sysContent });
     }
@@ -191,33 +221,27 @@ export class OpenRouterProvider implements AIProvider {
       messages.push({ role: msg.role, content: msg.content });
     }
 
-    const isFreePool = this.model === 'openrouter/free' || this.model.endsWith(':free');
-    const candidates = isFreePool
-      ? Array.from(new Set([this.model, ...FREE_MODEL_FALLBACK_CHAIN]))
-      : [this.model];
-
+    const maxAttempts = this.model === 'openrouter/free' ? 2 : 1;
     let lastError: Error | null = null;
-    for (let i = 0; i < candidates.length; i++) {
+
+    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
       const remaining = deadline - Date.now();
-      if (remaining < 1500) break;
+      if (remaining < 3000) break;
 
-      const candidate = candidates[i];
-      // Cap each attempt at ~11s when backups remain so one slow free endpoint never burns the whole budget
-      const hasMoreCandidates = i < candidates.length - 1;
-      const attemptTimeoutMs = hasMoreCandidates ? Math.min(remaining, 11000) : remaining;
-
+      // Give Attempt 1 the full budget so slow free nodes aren't aborted early; only retry on fast non-timeout errors (empty/429/5xx)
       try {
-        return await this.callModel(candidate, messages, options, attemptTimeoutMs);
+        return await this.callModel(this.model, messages, options, remaining);
       } catch (err: unknown) {
         lastError = err instanceof Error ? err : new Error(String(err));
         const msg = lastError.message;
-        // Stop immediately on authentication errors (401/403) — rotating models won't fix a bad key
-        if (/\(401\)|\(403\)/.test(msg)) {
+        const isTimeout = /timed out/i.test(msg);
+        if (isTimeout || /\(401\)|\(403\)/.test(msg) || attempt === maxAttempts) {
           throw lastError;
         }
-        if (hasMoreCandidates) {
-          console.warn(`[OpenRouter] Candidate "${candidate}" failed (${msg.slice(0, 120)}); trying next free model...`);
+        if (deadline - Date.now() < 4000) {
+          throw lastError;
         }
+        console.warn(`[OpenRouter] Attempt ${attempt} on "${this.model}" failed (${msg.slice(0, 120)}); retrying router...`);
       }
     }
 

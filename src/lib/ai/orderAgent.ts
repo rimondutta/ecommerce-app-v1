@@ -83,7 +83,7 @@ function isQuestionText(text: string): boolean {
   const trimmed = text.trim();
   if (trimmed.includes('?') || trimmed.includes('？')) return true;
   // Match standalone question words rather than substrings inside names/addresses (e.g. সাকিব, ফকিরাপুল, কিশোরগঞ্জ)
-  return /(?:^|\s)(?:কি|কী|কেন|কোথায়|কোথায়|কবে|কত|কেমন|কোনটা|দাম কত|চার্জ কত|price|cost|how much|what|where|when)(?:\s|$|[?!.,])/i.test(
+  return /(?:^|\s)(?:কি|কী|কেন|কোথায়|কোথায়|কবে|কত|কেমন|কোনটা|কতদিন|দাম কত|চার্জ কত|kotodin|koto din|dam koto|charge koto|time lagbe|kobe|price|cost|how much|how long|what|where|when)(?:\s|$|[?!.,])/i.test(
     trimmed
   );
 }
@@ -92,21 +92,52 @@ function isQuestionText(text: string): boolean {
  * Extracts and parses LLM turn with single retry and code fence removal
  */
 /**
- * Strips markdown code fences and extracts the first JSON object from raw LLM output.
- * Free models often wrap JSON in ```json...``` or add text before/after.
+ * Strips markdown code fences and extracts the first valid JSON object from raw LLM output.
+ * Free models often wrap JSON in ```json...``` or echo braces in prose.
  */
 function extractJsonFromRawOutput(raw: string): string {
   if (!raw) return '';
 
   // 1. Remove code fences
-  let cleaned = raw.replace(/^```(?:json)?\s*/im, '').replace(/```\s*$/m, '').trim();
+  const cleaned = raw.replace(/^```(?:json)?\s*/im, '').replace(/```\s*$/m, '').trim();
 
-  // 2. If still not starting with '{', try to find the first '{' and last '}'
-  if (!cleaned.startsWith('{')) {
-    const start = cleaned.indexOf('{');
-    const end = cleaned.lastIndexOf('}');
-    if (start !== -1 && end !== -1 && end > start) {
-      cleaned = cleaned.slice(start, end + 1);
+  // 2. Scan brace-balanced substrings and return the first one that parses as a JSON object
+  for (let i = 0; i < cleaned.length; i++) {
+    if (cleaned[i] !== '{') continue;
+    let depth = 0;
+    let inString = false;
+    let escaped = false;
+    for (let j = i; j < cleaned.length; j++) {
+      const ch = cleaned[j];
+      if (escaped) {
+        escaped = false;
+        continue;
+      }
+      if (ch === '\\' && inString) {
+        escaped = true;
+        continue;
+      }
+      if (ch === '"') {
+        inString = !inString;
+        continue;
+      }
+      if (inString) continue;
+      if (ch === '{') depth++;
+      else if (ch === '}') {
+        depth--;
+        if (depth === 0) {
+          const candidate = cleaned.slice(i, j + 1);
+          try {
+            const parsed = JSON.parse(candidate);
+            if (parsed && typeof parsed === 'object') {
+              return candidate;
+            }
+          } catch {
+            // Try next brace candidate
+          }
+          break;
+        }
+      }
     }
   }
 
@@ -134,7 +165,7 @@ async function callLLMExtractor(
       timeoutMs: 18000,
     });
   } catch (error) {
-    console.warn('[orderAgent] Initial LLM call failed:', error);
+    console.warn('[orderAgent] Initial LLM call failed:', error instanceof Error ? error.message : String(error));
     return null;
   }
 
@@ -172,33 +203,6 @@ async function callLLMExtractor(
       intent: 'ask_question' as const,
       extracted: {},
     };
-  }
-
-  // Last resort: retry once with stricter instruction within bounded timeout
-  try {
-    const retryOutput = await generateAI({
-      system: `${systemPrompt}\n\nCRITICAL: Reply with ONLY a raw JSON object starting with { and ending with }. No markdown, no text outside the JSON.`,
-      messages,
-      jsonMode: true,
-      temperature: Math.max(0.05, temperature - 0.05),
-      timeoutMs: 12000,
-    });
-    const retryClean = extractJsonFromRawOutput(retryOutput);
-    if (retryClean.startsWith('{')) {
-      try {
-        const parsedRetry = JSON.parse(retryClean);
-        const validatedRetry = AiTurnResponseSchema.safeParse(parsedRetry);
-        if (validatedRetry.success) return validatedRetry.data;
-        if (parsedRetry?.reply && typeof parsedRetry.reply === 'string') {
-          return { reply: parsedRetry.reply.trim(), intent: 'ask_question' as const, extracted: parsedRetry.extracted || {} };
-        }
-      } catch { /* ignore */ }
-    }
-    if (/[\u0980-\u09FF]/.test(retryClean) && retryClean.length > 5 && !retryClean.startsWith('{')) {
-      return { reply: retryClean.trim(), intent: 'ask_question' as const, extracted: {} };
-    }
-  } catch (retryErr) {
-    console.warn('[orderAgent] Retry LLM call failed:', retryErr);
   }
 
   return null;
@@ -446,18 +450,13 @@ export async function processOrderAgentTurn(params: {
   else if (!session.collected.address || session.collected.address.length < 5) currentMissingField = 'address';
   else currentMissingField = 'review';
 
-  // Fast-path deterministic confirmation at review step (avoids unnecessary LLM roundtrip)
-  const isDirectConfirm =
-    session.step === 'review' &&
-    (lowerMsg === 'হ্যাঁ' ||
-      lowerMsg === 'হ্যাঁ, কনফার্ম করুন' ||
-      lowerMsg === 'confirm' ||
-      lowerMsg === 'yes' ||
-      lowerMsg === 'জি' ||
-      lowerMsg === 'ji' ||
-      lowerMsg === 'ha');
+  const isQuestionOrGreeting = isQuestionText(cleanUserMessage) || isGreetingMessage(cleanUserMessage);
+  const isZoneOnlyText =
+    cleanUserMessage === insideLabel ||
+    cleanUserMessage === outsideLabel ||
+    /^(ঢাকা সিটি|ঢাকার বাইরে|inside|outside)$/i.test(cleanUserMessage);
 
-  // 6. LLM Extraction & Natural Conversational Reply
+  // 6. LLM Extraction & Natural Conversational Reply (all customer replies generated by AI model)
   const agentOptions = {
     agentName: aiSettings?.orderAgent?.agentName || `${storeName} AI Assistant`,
     agentTone: aiSettings?.orderAgent?.agentTone || 'professional',
@@ -470,35 +469,31 @@ export async function processOrderAgentTurn(params: {
     outsideRate,
   };
 
-  const systemPrompt = buildSystemPrompt(
-    storeName,
-    productContext,
-    extraInstructions,
-    {
-      phone: session.collected.phone,
-      name: session.collected.name,
-      variationLabel: session.collected.variationLabel,
-      quantity: session.collected.quantity,
-      address: session.collected.address,
-      shippingZone: session.collected.shippingZone,
-      nextMissingField: currentMissingField,
-    },
-    agentOptions
-  );
-
   const effectiveTemperature = aiSettings?.globalTemperature ?? 0.15;
 
-  const llmResult = isDirectConfirm
-    ? { reply: '', intent: 'confirm' as const, extracted: {} }
-    : await callLLMExtractor(
-        systemPrompt,
-        session.messages.map((m: { role: string; content: string }) => ({
-          role: m.role as 'user' | 'assistant' | 'system',
-          content: m.content,
-        })),
-        cleanUserMessage,
-        effectiveTemperature
-      );
+  const llmResult = await callLLMExtractor(
+    buildSystemPrompt(
+      storeName,
+      productContext,
+      extraInstructions,
+      {
+        phone: session.collected.phone,
+        name: session.collected.name,
+        variationLabel: session.collected.variationLabel,
+        quantity: session.collected.quantity,
+        address: session.collected.address,
+        shippingZone: session.collected.shippingZone,
+        nextMissingField: currentMissingField,
+      },
+      agentOptions
+    ),
+    session.messages.map((m: { role: string; content: string }) => ({
+      role: m.role as 'user' | 'assistant' | 'system',
+      content: m.content,
+    })),
+    cleanUserMessage,
+    effectiveTemperature
+  );
 
   // 7. Update Collected State with Validation
   // Phone
@@ -579,13 +574,6 @@ export async function processOrderAgentTurn(params: {
   }
 
   // Address & Shipping Zone
-  const isQuestionOrGreeting = isQuestionText(cleanUserMessage) || isGreetingMessage(cleanUserMessage);
-
-  const isZoneOnlyText =
-    cleanUserMessage === insideLabel ||
-    cleanUserMessage === outsideLabel ||
-    /^(ঢাকা সিটি|ঢাকার বাইরে|inside|outside)$/i.test(cleanUserMessage);
-
   const rawAddress =
     llmResult?.extracted?.address ||
     (session.step === 'address' && !isQuestionOrGreeting && !isZoneOnlyText ? cleanUserMessage : null);
@@ -684,7 +672,7 @@ export async function processOrderAgentTurn(params: {
         session.status = 'completed';
         session.step = 'done';
 
-        const finalSuccessText = `আলহামদুলিল্লাহ! 🎉 অর্ডার কনফার্ম হয়ে গেছে${session.collected.name ? ' ' + session.collected.name + ' ভাই/আপু' : ''}!\n\n✅ অর্ডার নম্বর: #${orderResult.orderId.slice(-8).toUpperCase()}\n💰 মোট পরিশোধ: ৳${orderResult.totalAmount.toLocaleString()} (Cash on Delivery)\n🚚 ডেলিভারি: ২-৪ কার্যদিবসের মধ্যে পৌঁছাবে ইনশাআল্লাহ\n\nআমাদের টিম শীঘ্রই আপনাকে কল করে অর্ডার কনফার্ম করবে। ধন্যবাদ! 💚`;
+        const finalSuccessText = `অর্ডার কনফার্ম হয়ে গেছে${session.collected.name ? ' ' + session.collected.name + ' ভাই/আপু' : ''}!\n\n✅ অর্ডার নম্বর: #${orderResult.orderId.slice(-8).toUpperCase()}\n💰 মোট পরিশোধ: ৳${orderResult.totalAmount.toLocaleString()} (Cash on Delivery)\n🚚 ডেলিভারি: ২-৪ কার্যদিবসের মধ্যে পৌঁছাবে \n\nআমাদের টিম শীঘ্রই আপনাকে কল করে অর্ডার কনফার্ম করবে। ধন্যবাদ! 💚`;
 
         session.messages.push({
           role: 'assistant',
@@ -753,7 +741,7 @@ export async function processOrderAgentTurn(params: {
     promptReply = llmResult.reply.trim();
   }
 
-  // Ensure the reply prompts for the actual next step if the LLM omitted it or stalled on a previous step
+  // Fallback prompts only used if the AI model call fails or returns empty text
   const stepPromptFallback: Record<string, string> = {
     phone: 'অর্ডারটি শুরু করতে আপনার ১১ ডিজিটের মোবাইল নম্বরটি দিন (যেমন: 017XXXXXXXX)।',
     name: 'ধন্যবাদ! এবার অনুগ্রহ করে আপনার পুরো নামটি লিখুন।',

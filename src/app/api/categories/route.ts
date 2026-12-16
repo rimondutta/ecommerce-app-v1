@@ -18,9 +18,9 @@ const CORS_HEADERS = {
  */
 export async function GET() {
   try {
-    await connectToDatabase();
     const { withCache } = await import('@/lib/cache');
     const categories = await withCache('api:categories:list', 300, async () => {
+      await connectToDatabase();
       return await Category.find({ isActive: true })
         .select('name slug description image')
         .sort({ name: 1 })

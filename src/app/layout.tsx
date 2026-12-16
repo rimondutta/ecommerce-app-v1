@@ -9,28 +9,29 @@ import NextAuthProvider from "@/components/providers/NextAuthProvider";
 import { ToastProvider } from "@/components/playshelf/Toast";
 import FacebookPixel from "@/components/FacebookPixel";
 import ExtensionHydrationFix from "@/components/ExtensionHydrationFix";
-import LenisProvider from "@/components/providers/LenisProvider";
 import FramerMotionProvider from "@/components/providers/FramerMotionProvider";
 
 const poppins = Poppins({
   subsets: ["latin"],
-  weight: ["300", "400", "500", "600", "700", "800"],
+  weight: ["400", "500", "600", "700"],
   variable: "--font-poppins",
   display: "swap",
 });
 
 const playfair = Playfair_Display({
   subsets: ["latin"],
-  weight: ["400", "600", "700"],
+  weight: ["400", "700"],
   variable: "--font-playfair",
   display: "swap",
+  preload: false,
 });
 
 const hindSiliguri = Hind_Siliguri({
   subsets: ["bengali"],
-  weight: ["400", "500", "600", "700"],
+  weight: ["400", "600", "700"],
   variable: "--font-hind-siliguri",
   display: "swap",
+  preload: false,
 });
 
 export const viewport: Viewport = {
@@ -93,10 +94,8 @@ export default function RootLayout({
                 <ToastProvider>
                   <ExtensionHydrationFix />
                   <FramerMotionProvider>
-                    <LenisProvider>
-                      {children}
-                      <GlobalUI />
-                    </LenisProvider>
+                    {children}
+                    <GlobalUI />
                   </FramerMotionProvider>
                   <FacebookPixel />
                 </ToastProvider>

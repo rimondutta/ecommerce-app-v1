@@ -2,7 +2,6 @@
 
 import React, { useState, useMemo, Suspense, useTransition, useRef } from "react";
 import { useSearchParams, useRouter } from "next/navigation";
-import { m, AnimatePresence, useReducedMotion } from "framer-motion";
 import { X, ChevronDown, ChevronLeft, ChevronRight, ChevronUp } from "lucide-react";
 import ProductCard, { ProductCardData } from "@/components/ui/ProductCard";
 import { cn } from "@/lib/utils";
@@ -170,7 +169,6 @@ function ShopGridPure({
 }) {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const reduced = useReducedMotion() ?? false;
   const [isPending, startTransition] = useTransition();
 
   const [sortBy, setSortBy] = useState("featured");
@@ -1142,60 +1140,49 @@ function ShopGridPure({
       </div>
 
       {/* ── MOBILE FILTERS DRAWER (Matching Reference UI) ── */}
-      <AnimatePresence>
-        {isMobileFiltersOpen && (
-          <>
-            <m.div
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              exit={{ opacity: 0 }}
-              className="fixed inset-0 bg-black/50 backdrop-blur-xs z-[1000]"
-              onClick={() => setIsMobileFiltersOpen(false)}
-            />
-            <m.div
-              initial={reduced ? { opacity: 0 } : { y: "100%" }}
-              animate={reduced ? { opacity: 1 } : { y: 0 }}
-              exit={reduced ? { opacity: 0 } : { y: "100%" }}
-              transition={{ type: "spring", damping: 28, stiffness: 220 }}
-              className="fixed inset-x-0 bottom-0 h-[85vh] bg-white z-[1001] flex flex-col overflow-hidden rounded-t-[32px] shadow-2xl"
-            >
-              <div className="flex justify-between items-center px-6 py-4 border-b border-stone-200">
-                <h2 className="font-extrabold text-lg text-[#2D1810]">Filter Products</h2>
-                <button
-                  onClick={() => setIsMobileFiltersOpen(false)}
-                  className="w-9 h-9 rounded-full bg-[#F5EDE8] flex items-center justify-center text-[#2D1810] hover:bg-[#EBDDD4] transition-colors"
-                >
-                  <X size={18} strokeWidth={2.5} />
-                </button>
-              </div>
+      {isMobileFiltersOpen && (
+        <>
+          <div
+            className="fixed inset-0 bg-black/50 backdrop-blur-xs z-[1000] transition-opacity duration-200"
+            onClick={() => setIsMobileFiltersOpen(false)}
+          />
+          <div className="fixed inset-x-0 bottom-0 h-[85vh] bg-white z-[1001] flex flex-col overflow-hidden rounded-t-[32px] shadow-2xl">
+            <div className="flex justify-between items-center px-6 py-4 border-b border-stone-200">
+              <h2 className="font-extrabold text-lg text-[#2D1810]">Filter Products</h2>
+              <button
+                onClick={() => setIsMobileFiltersOpen(false)}
+                className="w-9 h-9 rounded-full bg-[#F5EDE8] flex items-center justify-center text-[#2D1810] hover:bg-[#EBDDD4] transition-colors"
+              >
+                <X size={18} strokeWidth={2.5} />
+              </button>
+            </div>
 
-              <div className="flex-1 overflow-y-auto px-6 py-6 custom-filter-scroll">
-                {renderFilterContent()}
-              </div>
+            <div className="flex-1 overflow-y-auto px-6 py-6 custom-filter-scroll">
+              {renderFilterContent()}
+            </div>
 
-              <div className="p-4 px-6 border-t border-stone-200 bg-white flex items-center gap-3">
-                <button
-                  type="button"
-                  onClick={() => {
-                    clearFilters();
-                    setIsMobileFiltersOpen(false);
-                  }}
-                  className="flex-1 py-3 font-bold text-xs uppercase tracking-wider text-[#2D1810] bg-[#F5EDE8] hover:bg-[#EBDDD4] rounded-full transition-colors text-center cursor-pointer"
-                >
-                  Reset
-                </button>
-                <button
-                  type="button"
-                  className="flex-2 py-3 font-bold text-xs uppercase tracking-wider text-white bg-[#2D1810] hover:bg-[#1E110A] rounded-full transition-colors text-center shadow-xs cursor-pointer"
-                  onClick={() => setIsMobileFiltersOpen(false)}
-                >
-                  View ({totalDisplayCount})
-                </button>
-              </div>
-            </m.div>
-          </>
-        )}
-      </AnimatePresence>
+            <div className="p-4 px-6 border-t border-stone-200 bg-white flex items-center gap-3">
+              <button
+                type="button"
+                onClick={() => {
+                  clearFilters();
+                  setIsMobileFiltersOpen(false);
+                }}
+                className="flex-1 py-3 font-bold text-xs uppercase tracking-wider text-[#2D1810] bg-[#F5EDE8] hover:bg-[#EBDDD4] rounded-full transition-colors text-center cursor-pointer"
+              >
+                Reset
+              </button>
+              <button
+                type="button"
+                className="flex-2 py-3 font-bold text-xs uppercase tracking-wider text-white bg-[#2D1810] hover:bg-[#1E110A] rounded-full transition-colors text-center shadow-xs cursor-pointer"
+                onClick={() => setIsMobileFiltersOpen(false)}
+              >
+                View ({totalDisplayCount})
+              </button>
+            </div>
+          </div>
+        </>
+      )}
     </div>
   );
 }

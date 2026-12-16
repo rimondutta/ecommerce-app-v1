@@ -186,9 +186,10 @@ export async function PUT(req: Request) {
       },
       openrouter: {
         apiKey: openrouterEncryptedKey,
-        model: body.openrouter?.model === 'meta-llama/llama-3.3-70b-instruct:free'
-          ? 'openrouter/free'
-          : body.openrouter?.model || 'openrouter/free',
+        model:
+          !body.openrouter?.model || String(body.openrouter.model).trim().endsWith(':free')
+            ? 'openrouter/free'
+            : String(body.openrouter.model).trim(),
       },
       custom: {
         apiKey: customEncryptedKey,

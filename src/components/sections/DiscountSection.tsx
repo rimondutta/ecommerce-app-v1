@@ -7,14 +7,18 @@ import ProductCard, { ProductCardData } from "@/components/ui/ProductCard";
 
 interface DiscountSectionProps {
   initialProducts?: ProductCardData[];
+  skipClientFetch?: boolean;
 }
 
-export default function DiscountSection({ initialProducts = [] }: DiscountSectionProps) {
+export default function DiscountSection({
+  initialProducts = [],
+  skipClientFetch = false,
+}: DiscountSectionProps) {
   const [products, setProducts] = useState<ProductCardData[]>(initialProducts);
   const scrollRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    if (initialProducts.length === 0) {
+    if (!skipClientFetch && initialProducts.length === 0) {
       fetch("/api/products?tag=discount&limit=12")
         .then((r) => r.json())
         .then((data) => {
@@ -25,7 +29,7 @@ export default function DiscountSection({ initialProducts = [] }: DiscountSectio
         })
         .catch(() => {/* silent */});
     }
-  }, [initialProducts.length]);
+  }, [initialProducts.length, skipClientFetch]);
 
   const scroll = useCallback((dir: "left" | "right") => {
     if (!scrollRef.current) return;

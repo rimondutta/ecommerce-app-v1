@@ -773,8 +773,6 @@ export default function AiSettingsPage() {
                       <span className="text-[10px] text-gray-400 py-0.5">Recommended:</span>
                       {[
                         "openrouter/free",
-                        "nvidia/nemotron-3.5-lightning:free",
-                        "baidu/ernie-5.5-flash-preview:free",
                         "openrouter/auto",
                         "meta-llama/llama-3.3-70b-instruct",
                       ].map((m) => (

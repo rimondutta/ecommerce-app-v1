@@ -78,22 +78,30 @@ export default function Homepage({
       {/* ═══════════════════════════════════════════════
           BEST SELLING TOYS — Admin controlled via 'bestselling' tag
           ═══════════════════════════════════════════════ */}
-      <BestSellingSection initialProducts={bestsellingProducts} />
+      <div className="[content-visibility:auto] [contain-intrinsic-size:1px_480px]">
+        <BestSellingSection initialProducts={bestsellingProducts} skipClientFetch />
+      </div>
 
       {/* ═══════════════════════════════════════════════
           TRENDING PRODUCTS — Matching Reference UI
           ═══════════════════════════════════════════════ */}
-      <TrendingProductsSection products={trendingProducts} />
+      <div className="[content-visibility:auto] [contain-intrinsic-size:1px_480px]">
+        <TrendingProductsSection products={trendingProducts} />
+      </div>
 
       {/* ═══════════════════════════════════════════════
           DISCOUNT DEALS — Admin controlled via 'discount' tag
           ═══════════════════════════════════════════════ */}
-      <DiscountSection initialProducts={discountProducts} />
+      <div className="[content-visibility:auto] [contain-intrinsic-size:1px_480px]">
+        <DiscountSection initialProducts={discountProducts} skipClientFetch />
+      </div>
 
       {/* ═══════════════════════════════════════════════
           FREE DELIVERY PRODUCTS — Admin controlled via 'freedelivery' tag
           ═══════════════════════════════════════════════ */}
-      <FreeDeliverySection initialProducts={freeDeliveryProducts} />
+      <div className="[content-visibility:auto] [contain-intrinsic-size:1px_480px]">
+        <FreeDeliverySection initialProducts={freeDeliveryProducts} skipClientFetch />
+      </div>
 
 
       {/* ═══════════════════════════════════════════════

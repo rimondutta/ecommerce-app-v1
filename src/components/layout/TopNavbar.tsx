@@ -124,7 +124,20 @@ interface DynamicMenuItem {
   children?: DynamicMenuChild[];
 }
 
-export default function TopNavbar() {
+export interface NavbarCategoryProp {
+  name: string;
+  slug: string;
+  icon?: string;
+  image?: string;
+}
+
+export default function TopNavbar({
+  initialCategories,
+  initialMenuItems,
+}: {
+  initialCategories?: NavbarCategoryProp[];
+  initialMenuItems?: DynamicMenuItem[];
+} = {}) {
   const router = useRouter();
   const pathname = useSafePathname();
   const { openCart, count: cartCount } = useCart();
@@ -136,7 +149,9 @@ export default function TopNavbar() {
   const [isCategoryOpen, setIsCategoryOpen] = useState(false);
   const [isAccountOpen, setIsAccountOpen] = useState(false);
   const [activeDropdown, setActiveDropdown] = useState<string | null>(null);
-  const [menuItems, setMenuItems] = useState<DynamicMenuItem[]>([]);
+  const [menuItems, setMenuItems] = useState<DynamicMenuItem[]>(
+    Array.isArray(initialMenuItems) && initialMenuItems.length > 0 ? initialMenuItems : []
+  );
 
   const categoryRef = useRef<HTMLDivElement>(null);
   const accountRef = useRef<HTMLDivElement>(null);
@@ -183,50 +198,67 @@ export default function TopNavbar() {
     }
   };
 
-  const [categories, setCategories] = useState([
-    { name: "Toys", slug: "toys", icon: "", image: "/images/categories/toys.webp" },
-    { name: "Gadgets", slug: "gadgets", icon: "", image: "/images/categories/gadgets.webp" },
-    { name: "Dolls", slug: "dolls", icon: "", image: "/images/categories/dolls.webp" },
-    { name: "Puzzles", slug: "puzzles", icon: "", image: "/images/categories/puzzles.webp" },
-    { name: "Toy Cars", slug: "toy-cars", icon: "", image: "/images/categories/toy-cars.webp" },
-    { name: "Arts & Crafts", slug: "arts-crafts", icon: "", image: "/images/categories/arts-crafts.webp" },
-    { name: "Cosmetics", slug: "cosmetics", icon: "", image: "/images/categories/cosmetics.webp" },
-    { name: "Gift Sets", slug: "gift-sets", icon: "", image: "/images/categories/gift-sets.webp" },
-  ]);
+  const [categories, setCategories] = useState<NavbarCategoryProp[]>(
+    Array.isArray(initialCategories) && initialCategories.length > 0
+      ? initialCategories.map((c) => ({
+          name: c.name,
+          slug: c.slug,
+          image: c.image,
+          icon: c.icon || "",
+        }))
+      : [
+          { name: "Toys", slug: "toys", icon: "", image: "/images/categories/toys.webp" },
+          { name: "Gadgets", slug: "gadgets", icon: "", image: "/images/categories/gadgets.webp" },
+          { name: "Dolls", slug: "dolls", icon: "", image: "/images/categories/dolls.webp" },
+          { name: "Puzzles", slug: "puzzles", icon: "", image: "/images/categories/puzzles.webp" },
+          { name: "Toy Cars", slug: "toy-cars", icon: "", image: "/images/categories/toy-cars.webp" },
+          { name: "Arts & Crafts", slug: "arts-crafts", icon: "", image: "/images/categories/arts-crafts.webp" },
+          { name: "Cosmetics", slug: "cosmetics", icon: "", image: "/images/categories/cosmetics.webp" },
+          { name: "Gift Sets", slug: "gift-sets", icon: "", image: "/images/categories/gift-sets.webp" },
+        ]
+  );
 
-  // Dynamically load active categories & menu in idle time (does not block FCP/LCP)
+  // Dynamically load active categories & menu ONLY if not already hydrated from MainLayout
+  const hasServerCategories = Array.isArray(initialCategories) && initialCategories.length > 0;
+  const hasServerMenu = Array.isArray(initialMenuItems) && initialMenuItems.length > 0;
+
   useEffect(() => {
+    if (hasServerCategories && hasServerMenu) return;
     let isMounted = true;
 
     const loadNavMetadata = () => {
-      fetch("/api/categories")
-        .then((res) => res.json())
-        .then((data) => {
-          if (isMounted && data?.success && Array.isArray(data.data) && data.data.length > 0) {
-            setCategories(
-              data.data.map((c: { name: string; slug: string; image?: string }) => ({
-                name: c.name,
-                slug: c.slug,
-                image: c.image,
-                icon: "",
-              }))
-            );
-          }
-        })
-        .catch((err) => {
-          console.warn("[TopNavbar] Category fetch error:", err);
-        });
+      if (!hasServerCategories) {
+        fetch("/api/categories")
+          .then((res) => res.json())
+          .then((data) => {
+            if (isMounted && data?.success && Array.isArray(data.data) && data.data.length > 0) {
+              setCategories(
+                data.data.map((c: { name: string; slug: string; image?: string }) => ({
+                  name: c.name,
+                  slug: c.slug,
+                  image: c.image,
+                  icon: "",
+                }))
+              );
+            }
+          })
+          .catch((err) => {
+            console.warn("[TopNavbar] Category fetch error:", err);
+          });
+      }
 
-      fetch("/api/menu")
-        .then((res) => res.json())
-        .then((data) => {
-          if (isMounted && data?.success && Array.isArray(data.data) && data.data.length > 0) {
-            setMenuItems(data.data);
-          }
-        })
-        .catch((err) => {
-          console.warn("[TopNavbar] Menu fetch error:", err);
-        });
+      if (!hasServerMenu) {
+        fetch("/api/menu")
+          .then((res) => res.json())
+          .then((data) => {
+            if (isMounted && data?.success && Array.isArray(data.data) && data.data.length > 0) {
+              setMenuItems(data.data);
+            }
+          })
+          .catch((err) => {
+            console.warn("[TopNavbar] Menu fetch error:", err);
+          });
+      }
     };
 
     if (typeof window !== "undefined" && "requestIdleCallback" in window) {
@@ -245,7 +277,7 @@ export default function TopNavbar() {
         clearTimeout(timer);
       };
     }
-  }, []);
+  }, [hasServerCategories, hasServerMenu]);
 
   return (
     <header className="w-full bg-white font-sans sticky top-0 z-40 select-none transition-shadow human-navbar" suppressHydrationWarning>

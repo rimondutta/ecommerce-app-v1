@@ -131,7 +131,6 @@ const OrderSchema = new mongoose.Schema(
     stripePaymentIntentId: {
       type: String,
       sparse: true,
-      index: true,
     },
     inventoryRestored: {
       type: Boolean,

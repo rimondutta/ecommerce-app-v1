@@ -28,6 +28,18 @@ const PRIVATE_ROUTE_PREFIXES = [
   '/invoice',
 ];
 
+// Public read-only catalog/settings GET routes that are already edge/memory cached;
+// skipping distributed Redis rate-limiting on these avoids an extra Upstash HTTP roundtrip per page load.
+const PUBLIC_FAST_GET_PREFIXES = [
+  '/api/categories',
+  '/api/menu',
+  '/api/products',
+  '/api/settings/',
+  '/api/blogs',
+  '/api/chat',
+  '/api/ai/order-agent',
+];
+
 function isPrivateRoute(pathname: string): boolean {
   return PRIVATE_ROUTE_PREFIXES.some((prefix) => pathname.startsWith(prefix));
 }
@@ -84,9 +96,13 @@ export default async function middleware(req: NextRequest, event: NextFetchEvent
     }
   }
 
-  // ── 2. General rate limiting on other /api/ routes (excluding NextAuth internals) ──
+  // ── 2. General rate limiting on other /api/ routes (excluding NextAuth internals & cached public GETs) ──
   const isNextAuthInternal = pathname.startsWith('/api/auth/') && !isSensitiveAuth;
-  if (!isNextAuthInternal && pathname.startsWith('/api/')) {
+  const isFastPublicGet =
+    req.method === 'GET' &&
+    PUBLIC_FAST_GET_PREFIXES.some((prefix) => pathname.startsWith(prefix));
+
+  if (!isNextAuthInternal && !isFastPublicGet && pathname.startsWith('/api/')) {
     const tier = pathname.startsWith('/api/store/orders') || pathname.startsWith('/api/v1/orders')
       ? 'order'
       : pathname.startsWith('/api/chat') || pathname.startsWith('/api/ai')
@@ -143,12 +159,12 @@ export default async function middleware(req: NextRequest, event: NextFetchEvent
 }
 
 export const config = {
-  // Match admin routes, API routes, and private/authenticated routes for auth & cache-poisoning protection.
+  // Match admin routes, API routes, and auth-required/private routes.
+  // /checkout is served via ISR + client cart without forcing Edge auth middleware latency.
   matcher: [
     "/admin/:path*",
     "/api/:path*",
     "/account/:path*",
-    "/checkout/:path*",
     "/wishlist/:path*",
     "/invoice/:path*",
   ],

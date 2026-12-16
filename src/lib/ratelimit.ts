@@ -138,10 +138,28 @@ export async function checkRateLimit(
       break;
   }
 
-  // 1. If Redis is configured, execute distributed rate limiting
-  if (limiter) {
+// Process-wide cooldown so slow/unreachable Redis trips once and skips for 60s instead of stalling every request
+const globalForRateLimit = globalThis as typeof globalThis & {
+  __ratelimitRedisCooldownUntil?: number;
+};
+const REDIS_COOLDOWN_MS = 60_000;
+const REDIS_TIMEOUT_MS = 300;
+
+  // 1. If Redis is configured and not in cooldown, execute distributed rate limiting
+  const now = Date.now();
+  const inCooldown = (globalForRateLimit.__ratelimitRedisCooldownUntil ?? 0) > now;
+  if (limiter && !inCooldown) {
+    let timeoutId: ReturnType<typeof setTimeout> | undefined;
     try {
-      const res = await limiter.limit(identifier);
+      const res = await Promise.race([
+        limiter.limit(identifier),
+        new Promise<never>((_, reject) => {
+          timeoutId = setTimeout(
+            () => reject(new Error(`Redis rate limit timed out (${REDIS_TIMEOUT_MS}ms)`)),
+            REDIS_TIMEOUT_MS
+          );
+        }),
+      ]);
       const retryAfter = Math.max(1, Math.ceil((res.reset - Date.now()) / 1000));
 
       if (!res.success) {
@@ -157,8 +175,14 @@ export async function checkRateLimit(
         source: 'redis',
       };
     } catch (redisError) {
-      console.error(`[RATELIMIT_REDIS_ERROR] Error contacting Redis for tier '${normalizedTier}':`, redisError);
+      globalForRateLimit.__ratelimitRedisCooldownUntil = Date.now() + REDIS_COOLDOWN_MS;
+      const errMsg = redisError instanceof Error ? redisError.message : String(redisError);
+      console.warn(
+        `[RATELIMIT_REDIS_COOLDOWN] Tier '${normalizedTier}' fallback to memory for ${REDIS_COOLDOWN_MS / 1000}s (${errMsg})`
+      );
       // Fall through to emergency policy
+    } finally {
+      if (timeoutId) clearTimeout(timeoutId);
     }
   }
 

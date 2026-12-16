@@ -156,8 +156,13 @@ export function getAICandidateSpecs(
     } else if (type === 'openrouter') {
       const apiKey = decryptApiKey(settings?.openrouter?.apiKey) || cleanEnv(process.env.OPENROUTER_API_KEY);
       if (!apiKey) return;
-      const rawModel = modelOverride || settings?.openrouter?.model || cleanEnv(process.env.OPENROUTER_MODEL) || 'openrouter/free';
-      const model = rawModel === 'meta-llama/llama-3.3-70b-instruct:free' ? 'openrouter/free' : rawModel;
+      const rawModel = (
+        modelOverride ||
+        settings?.openrouter?.model ||
+        cleanEnv(process.env.OPENROUTER_MODEL) ||
+        'openrouter/free'
+      ).trim();
+      const model = rawModel.endsWith(':free') || rawModel === 'openrouter/free' ? 'openrouter/free' : rawModel;
       const sig = `openrouter:${model}:${apiKey.slice(-6)}`;
       if (seen.has(sig)) return;
       seen.add(sig);
@@ -265,7 +270,8 @@ export async function generateAI(options: GenerateOptions): Promise<string> {
     try {
       return await active.generate(effectiveOptions);
     } catch (activeError) {
-      console.warn(`[AI] Active provider (${activeProviderName}) failed:`, activeError);
+      const errMsg = activeError instanceof Error ? activeError.message : String(activeError);
+      console.warn(`[AI] Active provider (${activeProviderName}) failed: ${errMsg}`);
       if (!fallback) {
         throw new Error('দুঃখিত, একটু সমস্যা হয়েছে। আবার চেষ্টা করুন।');
       }
@@ -278,7 +284,8 @@ export async function generateAI(options: GenerateOptions): Promise<string> {
       console.info(`[AI] Attempting fallback provider (${fallbackProviderName})...`);
       return await fallback.generate(effectiveOptions);
     } catch (fallbackError) {
-      console.error(`[AI] Fallback provider (${fallbackProviderName}) failed:`, fallbackError);
+      const errMsg = fallbackError instanceof Error ? fallbackError.message : String(fallbackError);
+      console.warn(`[AI] Fallback provider (${fallbackProviderName}) failed: ${errMsg}`);
       throw new Error('দুঃখিত, একটু সমস্যা হয়েছে। আবার চেষ্টা করুন।');
     }
   }

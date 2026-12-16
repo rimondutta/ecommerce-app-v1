@@ -110,6 +110,14 @@ test('AI Providers: Candidate resolution & automatic fallback chain', () => {
   assert.equal(candidates[0].baseURL, 'https://generativelanguage.googleapis.com/v1beta/openai/');
   assert.equal(candidates[1].provider, 'openrouter');
   assert.equal(candidates[1].model, 'openrouter/free');
+
+  const ernieMigrated = getAICandidateSpecs({
+    activeProvider: 'openrouter',
+    fallbackProvider: 'none',
+    openrouter: { apiKey: 'or-key-123456', model: 'baidu/ernie-5.5-flash-preview:free' },
+  });
+  assert.equal(ernieMigrated.length, 1);
+  assert.equal(ernieMigrated[0].model, 'openrouter/free');
 });
 
 test('AI Chat Route: Uses .chat() completions API, stepCountIs, and graceful fallback', () => {
@@ -123,4 +131,19 @@ test('AI Order Agent: Does not reject names/addresses containing "কি" substr
   const agentSrc = fs.readFileSync(path.resolve('src/lib/ai/orderAgent.ts'), 'utf8');
   assert.doesNotMatch(agentSrc, /cleanUserMessage\.includes\('কি'\)/);
   assert.match(agentSrc, /isQuestionText/);
+});
+
+test('AI Providers & RateLimit: Rejects prompt-echo JSON fragments, routes to LLM, and enables Redis cooldown', () => {
+  const openrouterSrc = fs.readFileSync(path.resolve('src/lib/ai/providers/openrouter.ts'), 'utf8');
+  assert.doesNotMatch(openrouterSrc, /starting with \{ and ending with \}/);
+  assert.match(openrouterSrc, /and ending with/);
+  assert.match(openrouterSrc, /defaultMaxTokens = isFreeTier \? 2000/);
+
+  const agentSrc = fs.readFileSync(path.resolve('src/lib/ai/orderAgent.ts'), 'utf8');
+  assert.doesNotMatch(agentSrc, /buildDeterministicFaqReply/);
+  assert.doesNotMatch(agentSrc, /canSkipLLM/);
+  assert.match(agentSrc, /callLLMExtractor/);
+
+  const ratelimitSrc = fs.readFileSync(path.resolve('src/lib/ratelimit.ts'), 'utf8');
+  assert.match(ratelimitSrc, /__ratelimitRedisCooldownUntil/);
 });
