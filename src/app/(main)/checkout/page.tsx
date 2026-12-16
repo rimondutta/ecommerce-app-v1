@@ -421,7 +421,7 @@ export default function CheckoutPage() {
                       required
                     />
                     <CheckoutField
-                      label="ইমেইল (ঐচ্ছিক):"
+                      label="ইমেইল (Optional):"
                       type="email"
                       value={form.email}
                       onChange={(v) => updateField("email", v)}
