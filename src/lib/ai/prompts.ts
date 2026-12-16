@@ -27,13 +27,25 @@ export function normalizeBangladeshiPhone(input?: string | null): string | null 
 }
 
 /**
- * Detects whether an address/area is inside Dhaka or outside Dhaka.
+ * Detects whether an address/area falls into Zone 1 (inside_dhaka) or Zone 2 (outside_dhaka),
+ * dynamically adapting to whether the store's Zone 1 (insideLabel) is Chattogram or Dhaka.
  */
 export function detectShippingZone(
   address?: string | null,
-  area?: string | null
+  area?: string | null,
+  insideLabel?: string | null
 ): 'inside_dhaka' | 'outside_dhaka' {
   const combined = `${address || ''} ${area || ''}`.toLowerCase();
+  const labelLower = (insideLabel || '').toLowerCase();
+
+  const chattogramKeywords = [
+    'চট্টগ্রাম', 'চট্রগ্রাম', 'chittagong', 'chattogram', 'ctg',
+    'আগ্রাবাদ', 'agrabad', 'নাসিরাবাদ', 'nasirabad', 'জিইসি', 'gec',
+    'পাঁচলাইশ', 'panchlaish', 'হালিশহর', 'halishahar', 'চকবাজার', 'chawkbazar',
+    'খুলশী', 'khulshi', 'পতেঙ্গা', 'patenga', 'বন্দর', 'bandar',
+    'কোতোয়ালী', 'kotwali', 'কর্ণফুলী', 'karnaphuli', 'বায়েজিদ', 'bayezid',
+    'মুরাদপুর', 'muradpur', 'অক্সিজেন', 'oxygen', 'বহদ্দারহাট', 'bahaddarhat',
+  ];
 
   const dhakaKeywords = [
     'ঢাকা', 'dhaka', 'মিরপুর', 'mirpur', 'ধানমন্ডি', 'dhanmondi', 'গুলশান', 'gulshan',
@@ -45,12 +57,26 @@ export function detectShippingZone(
     'আজিমপুর', 'azimpur', 'লালবাগ', 'lalbag', 'সাভার', 'savar', 'আশুলিয়া', 'ashulia',
   ];
 
+  const isChattogramInside =
+    labelLower.includes('চট্টগ্রাম') ||
+    labelLower.includes('চট্রগ্রাম') ||
+    labelLower.includes('chattogram') ||
+    labelLower.includes('chittagong');
+
+  if (isChattogramInside) {
+    for (const kw of chattogramKeywords) {
+      if (combined.includes(kw)) return 'inside_dhaka';
+    }
+    return 'outside_dhaka';
+  }
+
   for (const kw of dhakaKeywords) {
     if (combined.includes(kw)) return 'inside_dhaka';
   }
 
   const outsideKeywords = [
-    'চট্টগ্রাম', 'chittagong', 'chattogram', 'সিলেট', 'sylhet', 'রাজশাহী', 'rajshahi',
+    ...chattogramKeywords,
+    'সিলেট', 'sylhet', 'রাজশাহী', 'rajshahi',
     'খুলনা', 'khulna', 'বরিশাল', 'barisal', 'রংপুর', 'rangpur', 'ময়মনসিংহ', 'mymensingh',
     'কুমিল্লা', 'comilla', 'নারায়ণগঞ্জ', 'narayanganj', 'গাজীপুর', 'gazipur',
     'বগুড়া', 'bogra', 'bogura', 'ফরিদপুর', 'faridpur', 'কক্সবাজার', 'cox', 'যশোর', 'jessore',
@@ -62,7 +88,7 @@ export function detectShippingZone(
     if (combined.includes(kw)) return 'outside_dhaka';
   }
 
-  return combined.includes('dhaka') || combined.includes('ঢাকা') ? 'inside_dhaka' : 'outside_dhaka';
+  return 'outside_dhaka';
 }
 
 /**
@@ -124,6 +150,10 @@ export interface OrderAgentPromptOptions {
   promptExtra?: string;
   deliveryNote?: string;
   strictLanguage?: boolean;
+  insideLabel?: string;
+  outsideLabel?: string;
+  insideRate?: number;
+  outsideRate?: number;
 }
 
 export function buildSystemPrompt(
@@ -139,7 +169,13 @@ export function buildSystemPrompt(
         .join('\n')
     : `  • মূল্য: ৳${product.price} (${product.inventory > 0 ? `${product.inventory}টি স্টক আছে` : '❌ স্টক শেষ'})`;
 
-  const deliveryInfo = agentOptions?.deliveryNote?.trim() || `ঢাকার ভেতরে ৳৭০, ঢাকার বাইরে ৳১৩০। পেমেন্ট: Cash on Delivery (পণ্য পেয়ে টাকা দিবেন)। ডেলিভারি: ২-৪ কার্যদিবস।`;
+  const insideLabel = agentOptions?.insideLabel || 'চট্টগ্রামের ভিতরে';
+  const outsideLabel = agentOptions?.outsideLabel || 'চট্টগ্রামের বাইরে';
+  const insideRate = agentOptions?.insideRate ?? 70;
+  const outsideRate = agentOptions?.outsideRate ?? 150;
+  const deliveryInfo =
+    agentOptions?.deliveryNote?.trim() ||
+    `${insideLabel} ৳${insideRate}, ${outsideLabel} ৳${outsideRate}। পেমেন্ট: Cash on Delivery (পণ্য পেয়ে টাকা দিবেন)। ডেলিভারি: ২-৪ কার্যদিবস।`;
 
   const agentName = agentOptions?.agentName?.trim() || `${storeName} AI Assistant`;
   const toneMode = agentOptions?.agentTone || 'professional';

@@ -1,8 +1,9 @@
 import connectToDatabase from '@/lib/db';
 import Product from '@/models/Product';
 import Coupon from '@/models/Coupon';
-import AiSettings, { IAiSettings } from '@/models/AiSettings';
-import AiOrderSession, { IAiOrderSession, IAiCollectedFields } from '@/models/AiOrderSession';
+import Settings from '@/models/Settings';
+import AiSettings, { type IAiSettings } from '@/models/AiSettings';
+import AiOrderSession, { type IAiOrderSession, type IAiCollectedFields } from '@/models/AiOrderSession';
 import { generateAI } from '@/lib/ai/providers';
 import {
   buildSystemPrompt,
@@ -30,6 +31,7 @@ export interface OrderSummaryData {
   discountAmount?: number;
   couponCode?: string;
   shippingZone: 'inside_dhaka' | 'outside_dhaka';
+  shippingZoneLabel?: string;
   shippingAddress: string;
   customerName: string;
   customerPhone: string;
@@ -74,6 +76,16 @@ function isGreetingMessage(text: string): boolean {
   if (!text) return false;
   const t = text.toLowerCase().trim();
   return /^(hello|hi|hey|hy|hola|salam|assalam|slm|halo|হ্যালো|হাই|হে|সালাম|আসসালামু|কেমন আছেন|কেমন আছো|kemon acho|kemon achen)/i.test(t);
+}
+
+function isQuestionText(text: string): boolean {
+  if (!text) return false;
+  const trimmed = text.trim();
+  if (trimmed.includes('?') || trimmed.includes('？')) return true;
+  // Match standalone question words rather than substrings inside names/addresses (e.g. সাকিব, ফকিরাপুল, কিশোরগঞ্জ)
+  return /(?:^|\s)(?:কি|কী|কেন|কোথায়|কোথায়|কবে|কত|কেমন|কোনটা|দাম কত|চার্জ কত|price|cost|how much|what|where|when)(?:\s|$|[?!.,])/i.test(
+    trimmed
+  );
 }
 
 /**
@@ -197,7 +209,8 @@ async function callLLMExtractor(
  */
 async function computeServerSummary(
   product: ProductDocLean,
-  collected: IAiCollectedFields
+  collected: IAiCollectedFields,
+  labels?: { insideLabel: string; outsideLabel: string }
 ): Promise<OrderSummaryData | null> {
   try {
     const qty = collected.quantity && collected.quantity > 0 ? collected.quantity : 1;
@@ -228,6 +241,10 @@ async function computeServerSummary(
       couponCode: pricing.couponCode,
       totalAmount: pricing.totalAmount,
       shippingZone: pricing.shippingZone,
+      shippingZoneLabel:
+        pricing.shippingZone === 'outside_dhaka'
+          ? labels?.outsideLabel || 'চট্টগ্রামের বাইরে'
+          : labels?.insideLabel || 'চট্টগ্রামের ভিতরে',
       shippingAddress: collected.address || '',
       customerName: collected.name || '',
       customerPhone: collected.phone || '',
@@ -260,10 +277,26 @@ export async function processOrderAgentTurn(params: {
     throw new Error('পণ্যটি খুঁজে পাওয়া যায়নি বা বর্তমানে উপলব্ধ নেই।');
   }
 
-  // 2. Fetch AI settings for extra system prompt & store name
-  const aiSettings = (await AiSettings.findOne({ key: 'global' }).lean()) as IAiSettings | null;
+  // 2. Fetch AI settings + store shipping labels/rates
+  const [aiSettings, storeSettings] = await Promise.all([
+    AiSettings.findOne({ key: 'global' }).lean() as Promise<IAiSettings | null>,
+    Settings.findOne({ key: 'global' }).select('shipping').lean() as Promise<{
+      shipping?: {
+        insideLabel?: string;
+        outsideLabel?: string;
+        insideDhakaRate?: number;
+        outsideDhakaRate?: number;
+      };
+    } | null>,
+  ]);
+
   const storeName = aiSettings?.storeName || 'Toy Hourse';
   const extraInstructions = aiSettings?.systemPromptExtra || '';
+  const insideLabel = storeSettings?.shipping?.insideLabel || 'চট্টগ্রামের ভিতরে';
+  const outsideLabel = storeSettings?.shipping?.outsideLabel || 'চট্টগ্রামের বাইরে';
+  const insideRate = storeSettings?.shipping?.insideDhakaRate ?? 70;
+  const outsideRate = storeSettings?.shipping?.outsideDhakaRate ?? 150;
+  const zoneLabels = { insideLabel, outsideLabel };
 
   // 3. Build product context
   const activeVariants = (product.variants || []).filter(
@@ -288,18 +321,22 @@ export async function processOrderAgentTurn(params: {
   };
 
   // 4. Load or Initialize Session
-  let session: any = null;
   let sessionId: string = (rawSessionId || '').trim();
+  const existingSession = sessionId
+    ? ((await AiOrderSession.findOne({ sessionId })) as (mongoose.Document & IAiOrderSession) | null)
+    : null;
 
-  if (sessionId) {
-    session = await AiOrderSession.findOne({ sessionId });
+  const isInitialGreeting = !existingSession || !userMessage.trim();
+
+  if (!existingSession) {
+    sessionId = sessionId || crypto.randomUUID();
+  } else {
+    sessionId = existingSession.sessionId || sessionId;
   }
 
-  const isInitialGreeting = !session || !userMessage.trim();
-
-  if (!session) {
-    sessionId = sessionId || crypto.randomUUID();
-    session = new AiOrderSession({
+  const session: mongoose.Document & IAiOrderSession =
+    existingSession ??
+    (new AiOrderSession({
       sessionId,
       productId: new mongoose.Types.ObjectId(productId),
       step: 'phone',
@@ -308,21 +345,18 @@ export async function processOrderAgentTurn(params: {
         name: null,
         variationId: null,
         variationLabel: null,
-        quantity: 1,
+        quantity: 0,
         address: null,
         city: null,
         shippingZone: 'inside_dhaka',
       },
       messages: [],
       status: 'active',
-    });
-  } else {
-    sessionId = session.sessionId || sessionId;
-  }
+    }) as unknown as mongoose.Document & IAiOrderSession);
 
   // Idempotency: If session already completed, return existing order
   if (session.status === 'completed' && session.orderId) {
-    const summary = await computeServerSummary(product, session.collected);
+    const summary = await computeServerSummary(product, session.collected, zoneLabels);
     return {
       sessionId,
       reply: `আপনার অর্ডারটি আগেই গ্রহণ করা হয়েছে (অর্ডার নং: #${session.orderId.toString().slice(-8).toUpperCase()})। নতুন অর্ডার করতে চাইলে "নতুন অর্ডার করুন" চাপুন।`,
@@ -387,7 +421,7 @@ export async function processOrderAgentTurn(params: {
       name: null,
       variationId: null,
       variationLabel: null,
-      quantity: 1,
+      quantity: 0,
       address: null,
       city: null,
       shippingZone: 'inside_dhaka',
@@ -412,6 +446,17 @@ export async function processOrderAgentTurn(params: {
   else if (!session.collected.address || session.collected.address.length < 5) currentMissingField = 'address';
   else currentMissingField = 'review';
 
+  // Fast-path deterministic confirmation at review step (avoids unnecessary LLM roundtrip)
+  const isDirectConfirm =
+    session.step === 'review' &&
+    (lowerMsg === 'হ্যাঁ' ||
+      lowerMsg === 'হ্যাঁ, কনফার্ম করুন' ||
+      lowerMsg === 'confirm' ||
+      lowerMsg === 'yes' ||
+      lowerMsg === 'জি' ||
+      lowerMsg === 'ji' ||
+      lowerMsg === 'ha');
+
   // 6. LLM Extraction & Natural Conversational Reply
   const agentOptions = {
     agentName: aiSettings?.orderAgent?.agentName || `${storeName} AI Assistant`,
@@ -419,6 +464,10 @@ export async function processOrderAgentTurn(params: {
     promptExtra: aiSettings?.orderAgent?.promptExtra || '',
     deliveryNote: aiSettings?.orderAgent?.deliveryNote || '',
     strictLanguage: aiSettings?.strictLanguage !== false,
+    insideLabel,
+    outsideLabel,
+    insideRate,
+    outsideRate,
   };
 
   const systemPrompt = buildSystemPrompt(
@@ -439,12 +488,17 @@ export async function processOrderAgentTurn(params: {
 
   const effectiveTemperature = aiSettings?.globalTemperature ?? 0.15;
 
-  const llmResult = await callLLMExtractor(
-    systemPrompt,
-    session.messages.map((m: { role: string; content: string }) => ({ role: m.role as any, content: m.content })),
-    cleanUserMessage,
-    effectiveTemperature
-  );
+  const llmResult = isDirectConfirm
+    ? { reply: '', intent: 'confirm' as const, extracted: {} }
+    : await callLLMExtractor(
+        systemPrompt,
+        session.messages.map((m: { role: string; content: string }) => ({
+          role: m.role as 'user' | 'assistant' | 'system',
+          content: m.content,
+        })),
+        cleanUserMessage,
+        effectiveTemperature
+      );
 
   // 7. Update Collected State with Validation
   // Phone
@@ -465,7 +519,7 @@ export async function processOrderAgentTurn(params: {
   // Name
   if (!session.collected.name && llmResult?.extracted?.name) {
     const n = llmResult.extracted.name.trim();
-    if (n.length >= 2 && !/^\d+$/.test(n) && !isGreetingMessage(n)) {
+    if (n.length >= 2 && !/^\d+$/.test(n) && !isGreetingMessage(n) && !isQuestionText(n)) {
       session.collected.name = n;
     }
   } else if (!session.collected.name && session.step === 'name' && cleanUserMessage.length >= 2) {
@@ -473,9 +527,8 @@ export async function processOrderAgentTurn(params: {
     if (
       !/^\d+$/.test(cleanUserMessage) &&
       !isGreetingMessage(cleanUserMessage) &&
-      cleanUserMessage.length <= 40 &&
-      !cleanUserMessage.includes('?') &&
-      !cleanUserMessage.includes('কি')
+      !isQuestionText(cleanUserMessage) &&
+      cleanUserMessage.length <= 50
     ) {
       session.collected.name = cleanUserMessage;
     }
@@ -526,20 +579,29 @@ export async function processOrderAgentTurn(params: {
   }
 
   // Address & Shipping Zone
-  const isQuestionOrGreeting =
-    llmResult?.intent === 'ask_question' ||
-    cleanUserMessage.includes('?') ||
-    cleanUserMessage.includes('কি') ||
-    isGreetingMessage(cleanUserMessage);
+  const isQuestionOrGreeting = isQuestionText(cleanUserMessage) || isGreetingMessage(cleanUserMessage);
+
+  const isZoneOnlyText =
+    cleanUserMessage === insideLabel ||
+    cleanUserMessage === outsideLabel ||
+    /^(ঢাকা সিটি|ঢাকার বাইরে|inside|outside)$/i.test(cleanUserMessage);
 
   const rawAddress =
     llmResult?.extracted?.address ||
-    (session.step === 'address' && !isQuestionOrGreeting ? cleanUserMessage : null);
+    (session.step === 'address' && !isQuestionOrGreeting && !isZoneOnlyText ? cleanUserMessage : null);
 
-  if (rawAddress && rawAddress.length >= 5 && !isQuestionOrGreeting) {
+  if (isZoneOnlyText && session.step === 'address') {
+    session.collected.shippingZone =
+      cleanUserMessage === outsideLabel || /বাইরে|outside/i.test(cleanUserMessage)
+        ? 'outside_dhaka'
+        : 'inside_dhaka';
+  } else if (rawAddress && rawAddress.length >= 5 && !isQuestionOrGreeting) {
     session.collected.address = rawAddress;
-    const zone = detectShippingZone(rawAddress, llmResult?.extracted?.area);
+    const zone = detectShippingZone(rawAddress, llmResult?.extracted?.area, insideLabel);
     session.collected.shippingZone = zone;
+    session.collected.city =
+      llmResult?.extracted?.area?.trim() ||
+      (zone === 'inside_dhaka' ? insideLabel : outsideLabel);
   }
 
   // Coupon Code
@@ -607,7 +669,9 @@ export async function processOrderAgentTurn(params: {
             name: session.collected.name || undefined,
             phone: session.collected.phone || '',
             addressLine1: session.collected.address || 'ঠিকানা প্রদান করা হয়েছে',
-            city: session.collected.shippingZone === 'inside_dhaka' ? 'Dhaka' : 'Outside Dhaka',
+            city:
+              session.collected.city ||
+              (session.collected.shippingZone === 'inside_dhaka' ? insideLabel : outsideLabel),
             country: 'Bangladesh',
           },
           paymentMethod: 'cod',
@@ -629,7 +693,7 @@ export async function processOrderAgentTurn(params: {
         });
         await session.save();
 
-        const summary = await computeServerSummary(product, session.collected);
+        const summary = await computeServerSummary(product, session.collected, zoneLabels);
         const suggestions = await getProductSuggestions(product._id.toString());
 
         return {
@@ -676,36 +740,50 @@ export async function processOrderAgentTurn(params: {
     quickReplies = ['১ টি', '২ টি', '৩ টি', '৫ টি'];
   } else if (!session.collected.address || session.collected.address.length < 5) {
     nextStep = 'address';
-    quickReplies = ['ঢাকা সিটি', 'ঢাকার বাইরে'];
+    quickReplies = [];
   } else {
     nextStep = 'review';
     quickReplies = ['হ্যাঁ, কনফার্ম করুন', 'পরিবর্তন করুন', 'বাতিল'];
   }
 
-  // 10. REAL AI CHAT: All text comes directly from the AI!
-  // No static template text — the AI dynamically converses with the user.
+  // 10. Conversational Reply (with step alignment guard)
   let promptReply = '';
 
   if (llmResult?.reply && !llmResult.reply.includes('{') && llmResult.reply.trim().length > 0) {
     promptReply = llmResult.reply.trim();
   }
 
-  // Fallback ONLY if AI returned empty or failed
+  // Ensure the reply prompts for the actual next step if the LLM omitted it or stalled on a previous step
+  const stepPromptFallback: Record<string, string> = {
+    phone: 'অর্ডারটি শুরু করতে আপনার ১১ ডিজিটের মোবাইল নম্বরটি দিন (যেমন: 017XXXXXXXX)।',
+    name: 'ধন্যবাদ! এবার অনুগ্রহ করে আপনার পুরো নামটি লিখুন।',
+    variation: `এই পণ্যটিতে ভ্যারিয়েশন রয়েছে। আপনি কোনটি নিতে চান?\n${activeVariants
+      .map((v) => `• ${v.combinationLabel} - ৳${v.price}`)
+      .join('\n')}`,
+    quantity: 'আপনি কত পিস নিতে চান? (যেমন: ১টি, ২টি)',
+    address: 'এখন আপনার ডেলিভারি ঠিকানা দিন — বাসা/রোড নম্বর, এলাকা এবং জেলার নাম লিখুন।',
+    review: 'আপনার সব তথ্য নিচের অর্ডার সামারিতে যোগ করা হয়েছে। অর্ডারটি কি কনফার্ম করব?',
+  };
+
   if (!promptReply) {
-    if (nextStep === 'phone') {
-      promptReply = `আচ্ছা, আপনার মোবাইল নম্বরটা একটু দিন (যেমন: 017XXXXXXXX) 😊 👇`;
-    } else if (nextStep === 'name') {
-      promptReply = 'জি, আপনার নামটা বলুন 😊 (অর্ডার ফর্মে লিখে রাখব)';    
-    } else if (nextStep === 'variation') {
-      promptReply = `এই পণ্যটিতে কিছু সুন্দর ভ্যারিয়েশন রয়েছে। আপনি কোনটি নিতে চান?\n${activeVariants
-        .map((v) => `• ${v.combinationLabel} - ৳${v.price}`)
-        .join('\n')}`;
-    } else if (nextStep === 'quantity') {
-      promptReply = 'কতটি নিবেন? 😊 (১টি, ২টি বা যত নিতে চান বলুন)';    
-    } else if (nextStep === 'address') {
-      promptReply = 'এখন আপনার ডেলিভারি ঠিকানাটা দিন 🚚 — বাড়ি/ফ্ল্যাট নম্বর, রোড, এলাকা আর জেলা লিখুন 👇';    
-    } else {
-      promptReply = 'সব তথ্য ঠিক আছে! ✅ অর্ডারটি কি কনফার্ম করব? জি বললেই হবে 😊';    
+    promptReply = stepPromptFallback[nextStep] || stepPromptFallback.review;
+  } else if (nextStep === 'review' && currentMissingField !== 'review') {
+    const mentionsConfirm = /কনফার্ম|confirm|সামারি|ঠিক আছে/i.test(promptReply);
+    if (!mentionsConfirm) {
+      promptReply = `${promptReply}\n\nনিচের অর্ডার সামারি দেখে কনফার্ম করতে চাইলে "হ্যাঁ, কনফার্ম করুন" চাপুন।`;
+    }
+  } else if (nextStep !== currentMissingField && llmResult?.intent === 'provide_info') {
+    // User just supplied `currentMissingField`; if LLM didn't ask for the new `nextStep`, append the next prompt
+    const nextPromptKeywords: Record<string, RegExp> = {
+      name: /নাম|name/i,
+      variation: /ভ্যারিয়েশন|রং|সাইজ|কালার|variant|size|color/i,
+      quantity: /কত|পরিমাণ|পিস|quantity|how many/i,
+      address: /ঠিকানা|এলাকা|জেলা|address/i,
+      review: /কনফার্ম|confirm|সামারি/i,
+    };
+    const rx = nextPromptKeywords[nextStep];
+    if (rx && !rx.test(promptReply)) {
+      promptReply = `${promptReply}\n\n${stepPromptFallback[nextStep]}`;
     }
   }
 
@@ -723,7 +801,8 @@ export async function processOrderAgentTurn(params: {
 
   await session.save();
 
-  const currentSummary = nextStep === 'review' ? await computeServerSummary(product, session.collected) : null;
+  const currentSummary =
+    nextStep === 'review' ? await computeServerSummary(product, session.collected, zoneLabels) : null;
 
   return {
     sessionId,

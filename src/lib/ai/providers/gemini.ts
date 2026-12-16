@@ -1,4 +1,4 @@
-import { AIProvider, GenerateOptions } from './types';
+import type { AIProvider, GenerateOptions } from './types';
 
 // Ordered list of models to try — from newest to broadly available.
 const GEMINI_FALLBACK_MODELS = [

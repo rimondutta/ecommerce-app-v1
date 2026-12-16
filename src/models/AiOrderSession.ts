@@ -1,15 +1,15 @@
 import mongoose from 'mongoose';
 
 export interface IAiCollectedFields {
-  phone?: string;
-  name?: string;
-  variationId?: string;
-  variationLabel?: string;
-  quantity?: number;
-  address?: string;
-  city?: string;
+  phone?: string | null;
+  name?: string | null;
+  variationId?: string | null;
+  variationLabel?: string | null;
+  quantity?: number | null;
+  address?: string | null;
+  city?: string | null;
   shippingZone?: 'inside_dhaka' | 'outside_dhaka';
-  couponCode?: string;
+  couponCode?: string | null;
   discountAmount?: number;
 }
 

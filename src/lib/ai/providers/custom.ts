@@ -1,4 +1,4 @@
-import { AIProvider, GenerateOptions } from './types';
+import type { AIProvider, GenerateOptions } from './types';
 
 export interface CustomProviderConfig {
   apiKey?: string;

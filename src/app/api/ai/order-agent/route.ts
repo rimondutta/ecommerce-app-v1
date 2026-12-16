@@ -14,14 +14,14 @@ const RequestSchema = z.object({
 });
 
 export async function GET() {
-  const { active, settings } = await getAIProviders();
-  const available = Boolean(settings?.isOrderAgentEnabled && active !== null);
+  const { active, fallback, settings } = await getAIProviders();
+  const available = Boolean(settings?.isOrderAgentEnabled && (active !== null || fallback !== null));
   const buttonText = settings?.orderAgent?.buttonText || 'AI দিয়ে অর্ডার করুন';
   return NextResponse.json(
     { available, buttonText },
     {
       headers: {
-        'Cache-Control': 'public, s-maxage=60, stale-while-revalidate=120',
+        'Cache-Control': 'public, s-maxage=30, stale-while-revalidate=60',
       },
     }
   );

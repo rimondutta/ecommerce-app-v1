@@ -90,7 +90,7 @@ export default function OrderSummaryCard({ summary, isConfirmed }: OrderSummaryC
         <div className="flex justify-between items-center">
           <span className="flex items-center gap-1">
             <Truck size={12} className="text-[#9A8F83]" />
-            ডেলিভারি চার্জ ({summary.shippingZone === 'inside_dhaka' ? 'ঢাকা সিটি' : 'ঢাকার বাইরে'}):
+            ডেলিভারি চার্জ ({summary.shippingZoneLabel || (summary.shippingZone === 'inside_dhaka' ? 'চট্টগ্রামের ভিতরে' : 'চট্টগ্রামের বাইরে')}):
           </span>
           <span
             className={

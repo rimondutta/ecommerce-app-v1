@@ -1,8 +1,8 @@
 import connectToDatabase from '@/lib/db';
-import AiSettings, { IAiSettings } from '@/models/AiSettings';
+import AiSettings, { type IAiSettings } from '@/models/AiSettings';
 import { decryptApiKey } from '@/lib/ai/crypto';
 import { cleanEnv } from '@/lib/env';
-import { AIProvider, GenerateOptions } from './types';
+import type { AIProvider, GenerateOptions } from './types';
 import { GeminiProvider } from './gemini';
 import { OpenRouterProvider } from './openrouter';
 import { CustomProvider } from './custom';
@@ -121,6 +121,95 @@ export async function getAIProviders(): Promise<ProviderBundle> {
   };
 }
 
+export function getAICandidateSpecs(
+  settings: Partial<IAiSettings> | null
+): Array<{
+  provider: 'gemini' | 'openrouter' | 'custom';
+  apiKey: string;
+  model: string;
+  baseURL: string;
+  headers?: Record<string, string>;
+}> {
+  const candidates: Array<{
+    provider: 'gemini' | 'openrouter' | 'custom';
+    apiKey: string;
+    model: string;
+    baseURL: string;
+    headers?: Record<string, string>;
+  }> = [];
+
+  const seen = new Set<string>();
+  const pushProvider = (type: 'gemini' | 'openrouter' | 'custom', modelOverride?: string) => {
+    if (type === 'gemini') {
+      const apiKey = decryptApiKey(settings?.gemini?.apiKey) || cleanEnv(process.env.GEMINI_API_KEY);
+      if (!apiKey) return;
+      const model = modelOverride || settings?.gemini?.model || 'gemini-3-flash-preview';
+      const sig = `gemini:${model}:${apiKey.slice(-6)}`;
+      if (seen.has(sig)) return;
+      seen.add(sig);
+      candidates.push({
+        provider: 'gemini',
+        apiKey,
+        model,
+        baseURL: 'https://generativelanguage.googleapis.com/v1beta/openai/',
+      });
+    } else if (type === 'openrouter') {
+      const apiKey = decryptApiKey(settings?.openrouter?.apiKey) || cleanEnv(process.env.OPENROUTER_API_KEY);
+      if (!apiKey) return;
+      const rawModel = modelOverride || settings?.openrouter?.model || cleanEnv(process.env.OPENROUTER_MODEL) || 'openrouter/free';
+      const model = rawModel === 'meta-llama/llama-3.3-70b-instruct:free' ? 'openrouter/free' : rawModel;
+      const sig = `openrouter:${model}:${apiKey.slice(-6)}`;
+      if (seen.has(sig)) return;
+      seen.add(sig);
+      candidates.push({
+        provider: 'openrouter',
+        apiKey,
+        model,
+        baseURL: 'https://openrouter.ai/api/v1',
+        headers: {
+          'HTTP-Referer': 'https://toyhourse.com',
+          'X-Title': 'Toy Hourse AI Assistant',
+        },
+      });
+    } else if (type === 'custom') {
+      const baseUrl = (settings?.custom?.baseUrl || '').trim();
+      if (!baseUrl) return;
+      const apiKey = decryptApiKey(settings?.custom?.apiKey) || '';
+      const model = modelOverride || settings?.custom?.model || 'gpt-4o-mini';
+      let extraHeaders: Record<string, string> | undefined;
+      if (settings?.custom?.headers) {
+        try {
+          extraHeaders = JSON.parse(settings.custom.headers);
+        } catch {
+          extraHeaders = undefined;
+        }
+      }
+      const sig = `custom:${baseUrl}:${model}`;
+      if (seen.has(sig)) return;
+      seen.add(sig);
+      candidates.push({
+        provider: 'custom',
+        apiKey,
+        model,
+        baseURL: baseUrl,
+        headers: extraHeaders,
+      });
+    }
+  };
+
+  const active = settings?.activeProvider || 'gemini';
+  const fallback = settings?.fallbackProvider || 'none';
+
+  pushProvider(active);
+  if (fallback !== 'none' && fallback !== active) {
+    pushProvider(fallback as 'gemini' | 'openrouter' | 'custom');
+  }
+  if (active !== 'openrouter') pushProvider('openrouter');
+  if (active !== 'gemini') pushProvider('gemini');
+
+  return candidates;
+}
+
 /**
  * Checks if AI Order Agent is globally enabled and has a valid key configured.
  * Only positive availability or disabled state from a healthy DB read is cached briefly;
@@ -130,9 +219,9 @@ export async function isOrderAgentAvailable(): Promise<boolean> {
   try {
     const { withCache } = await import('@/lib/cache');
     const cached = await withCache('ai:order-agent:available', 30, async () => {
-      const { active, settings } = await getAIProviders();
+      const { active, fallback, settings } = await getAIProviders();
       if (!settings?.isOrderAgentEnabled) return false;
-      return active !== null;
+      return active !== null || fallback !== null;
     });
     return cached;
   } catch {
@@ -145,9 +234,9 @@ export async function isOrderAgentAvailable(): Promise<boolean> {
  */
 export async function isSuggestionsAvailable(): Promise<boolean> {
   try {
-    const { active, settings } = await getAIProviders();
+    const { active, fallback, settings } = await getAIProviders();
     if (!settings?.isSuggestionsEnabled) return false;
-    return active !== null;
+    return active !== null || fallback !== null;
   } catch {
     return false;
   }

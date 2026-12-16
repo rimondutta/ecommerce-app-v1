@@ -390,13 +390,14 @@ export default function Chatbot() {
                 }
 
                 // 2. Extract tool invocations from AI SDK v7 parts or legacy toolInvocations
-                const toolInvocations: { toolCallId: string; toolName: string; query?: string }[] = [];
+                const toolInvocations: { toolCallId: string; toolName: string; query?: string; done: boolean }[] = [];
                 if (Array.isArray(m.parts)) {
                   for (const part of m.parts) {
                     const pAny = part as {
                       type?: string;
                       toolName?: string;
                       toolCallId?: string;
+                      state?: string;
                       id?: string;
                       input?: { query?: string };
                       args?: { query?: string };
@@ -404,10 +405,15 @@ export default function Chatbot() {
                     if (pAny.type?.startsWith('tool-') || pAny.type === 'dynamic-tool') {
                       const toolName = pAny.toolName || pAny.type.replace(/^tool-/, '');
                       const query = pAny.input?.query || pAny.args?.query || '';
+                      const done =
+                        pAny.state === 'output-available' ||
+                        pAny.state === 'output-error' ||
+                        !isLoading;
                       toolInvocations.push({
                         toolCallId: pAny.toolCallId || pAny.id || `${m.id}-${toolInvocations.length}`,
                         toolName,
                         query,
+                        done,
                       });
                     }
                   }
@@ -418,6 +424,7 @@ export default function Chatbot() {
                       toolCallId: t.toolCallId,
                       toolName: 'searchProducts',
                       query: t.args?.query,
+                      done: t.state === 'result' || !isLoading,
                     });
                   }
                 }
@@ -434,18 +441,20 @@ export default function Chatbot() {
                     )}
 
                     <div className={`flex flex-col gap-1.5 ${isUser ? 'items-end max-w-[85%]' : 'w-full'}`}>
-                      {/* Tool Calls Rendering (shows live searching badge) */}
-                      {toolInvocations.length > 0 && (
+                      {/* Tool Calls Rendering (shows live searching badge while active) */}
+                      {toolInvocations.some((t) => !t.done) && (
                         <div className="flex flex-col gap-1.5 w-full">
-                          {toolInvocations.map((tool) => (
-                            <div
-                              key={tool.toolCallId}
-                              className="bg-purple-50/90 border border-purple-200 text-purple-700 text-xs px-3 py-1.5 rounded-xl inline-flex items-center gap-2 animate-pulse"
-                            >
-                              <Loader2 size={12} className="animate-spin text-purple-600" />
-                              <span>ক্যাটালগ অনুসন্ধান হচ্ছে{tool.query ? `: "${tool.query}"` : ''}...</span>
-                            </div>
-                          ))}
+                          {toolInvocations
+                            .filter((t) => !t.done)
+                            .map((tool) => (
+                              <div
+                                key={tool.toolCallId}
+                                className="bg-purple-50/90 border border-purple-200 text-purple-700 text-xs px-3 py-1.5 rounded-xl inline-flex items-center gap-2 animate-pulse"
+                              >
+                                <Loader2 size={12} className="animate-spin text-purple-600" />
+                                <span>ক্যাটালগ অনুসন্ধান হচ্ছে{tool.query ? `: "${tool.query}"` : ''}...</span>
+                              </div>
+                            ))}
                         </div>
                       )}
 

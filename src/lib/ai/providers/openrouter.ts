@@ -1,4 +1,4 @@
-import { AIProvider, GenerateOptions } from './types';
+import type { AIProvider, GenerateOptions } from './types';
 
 function sleep(ms: number) {
   return new Promise<void>((r) => setTimeout(r, ms));

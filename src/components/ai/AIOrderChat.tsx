@@ -120,6 +120,7 @@ export default function AIOrderChat({ isOpen, onClose, product }: AIOrderChatPro
   const inputRef = useRef<HTMLInputElement>(null);
   const msgCounterRef = useRef(2);
   const initializedRef = useRef(false);
+  const userInteractedRef = useRef(false);
 
   const nextId = () => {
     msgCounterRef.current += 1;
@@ -154,16 +155,21 @@ export default function AIOrderChat({ isOpen, onClose, product }: AIOrderChatPro
   }, [isOpen, onClose]);
 
   const initSession = React.useCallback(async () => {
+    setLoading(true);
     try {
       const { res, data } = await postOrderAgent({
         productId: product._id,
         message: '',
       });
 
+      if (data.sessionId) setSessionId(data.sessionId);
+      if (data.step) setCurrentStep(data.step);
+      if (data.quickReplies) setQuickReplies(data.quickReplies);
+
+      // Avoid wiping out user messages if they already sent one while init was in flight
+      if (userInteractedRef.current) return;
+
       if (data.reply) {
-        setSessionId(data.sessionId);
-        setCurrentStep(data.step || 'phone');
-        setQuickReplies(data.quickReplies || []);
         setMessages([
           {
             id: '1',
@@ -183,13 +189,15 @@ export default function AIOrderChat({ isOpen, onClose, product }: AIOrderChatPro
       }
     } catch (err) {
       console.error('[AIOrderChat] init error:', err);
-      setMessages([
-        {
-          id: '1',
-          role: 'assistant',
-          content: 'দুঃখিত, কানেকশনে সমস্যা হয়েছে। অনুগ্রহ করে আবার চেষ্টা করুন।',
-        },
-      ]);
+      if (!userInteractedRef.current) {
+        setMessages([
+          {
+            id: '1',
+            role: 'assistant',
+            content: 'দুঃখিত, কানেকশনে সমস্যা হয়েছে। অনুগ্রহ করে আবার চেষ্টা করুন।',
+          },
+        ]);
+      }
     } finally {
       setLoading(false);
     }
@@ -207,6 +215,7 @@ export default function AIOrderChat({ isOpen, onClose, product }: AIOrderChatPro
     const text = (textToSend || input).trim();
     if (!text || loading) return;
 
+    userInteractedRef.current = true;
     setInput('');
     const userMsgId = nextId();
     setMessages((prev) => [...prev, { id: userMsgId, role: 'user', content: text }]);
@@ -267,6 +276,7 @@ export default function AIOrderChat({ isOpen, onClose, product }: AIOrderChatPro
   };
 
   const handleRestart = () => {
+    userInteractedRef.current = false;
     const instantGreeting = `আসসালামু আলাইকুম! 😊 নতুন করে শুরু করছি।\n\nঅর্ডারটি সম্পন্ন করতে আপনার মোবাইল নম্বরটি দিন (যেমন: 017XXXXXXXX)।`;
     setMessages([{ id: 'welcome-reset', role: 'assistant', content: instantGreeting }]);
     setSessionId(null);
