@@ -209,11 +209,11 @@ export default function AdminOrdersPage() {
   }
 
   return (
-    <div className="max-w-6xl mx-auto space-y-6">
+    <div className="max-w-6xl mx-auto w-full min-w-0 space-y-4 sm:space-y-6">
       {/* Header */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-        <h1 className="text-2xl font-semibold text-gray-900">Orders Management</h1>
-        <div className="flex flex-wrap gap-3">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-4">
+        <h1 className="text-xl sm:text-2xl font-semibold text-gray-900">Orders Management</h1>
+        <div className="flex flex-wrap gap-2 sm:gap-3">
           <button
             onClick={handleExportOrders}
             className="inline-flex items-center gap-2 bg-white border border-gray-200 px-3 py-1.5 text-sm font-medium text-gray-700 rounded-md hover:bg-gray-50 shadow-sm transition-colors"
@@ -302,18 +302,18 @@ export default function AdminOrdersPage() {
         </div>
 
         {/* Search & Filter Bar */}
-        <div className="p-4 flex flex-col md:flex-row items-center gap-3 border-b border-gray-200 bg-white">
+        <div className="p-3 sm:p-4 flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 sm:gap-3 border-b border-gray-200 bg-white">
           <div className="relative flex-1 w-full max-w-2xl">
             <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
             <input
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Search by order ID, customer, phone, or consignment ID..."
+              placeholder="Search orders, phone, consignment..."
               className="w-full !bg-white border border-gray-300 rounded-md py-1.5 pl-9 pr-3 text-sm focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500 transition-shadow placeholder:text-gray-400 !text-black"
             />
           </div>
-          <div className="relative self-end md:self-auto">
+          <div className="relative self-end sm:self-auto">
             <button
               onClick={() => setShowFilterMenu((v) => !v)}
               className={`flex items-center gap-2 border rounded-md px-3 py-1.5 text-sm shadow-sm transition-colors ${
@@ -358,8 +358,156 @@ export default function AdminOrdersPage() {
           </div>
         </div>
 
-        {/* Table */}
-        <div className="overflow-x-auto">
+        {/* Mobile Card View (< md) */}
+        <div className="md:hidden divide-y divide-gray-100">
+          {!loading && filteredOrders.length > 0 && (
+            <div className="px-4 py-2.5 bg-gray-50 border-b border-gray-200 flex items-center justify-between text-xs text-gray-600">
+              <label className="inline-flex items-center gap-2 font-medium cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={allVisibleSelected}
+                  onChange={toggleSelectAll}
+                  className="w-4 h-4 rounded border-gray-300 text-emerald-600 focus:ring-emerald-600"
+                />
+                Select All ({filteredOrders.length})
+              </label>
+              <span>{selectedIds.length} selected</span>
+            </div>
+          )}
+          {loading ? (
+            <div className="px-4 py-12 text-center text-gray-500">
+              <div className="flex flex-col items-center gap-3">
+                <div className="w-8 h-8 border-2 border-gray-300 border-t-gray-900 rounded-full animate-spin" />
+                <p className="text-sm">Loading orders...</p>
+              </div>
+            </div>
+          ) : filteredOrders.length === 0 ? (
+            <div className="px-4 py-12 text-center text-gray-400 text-sm">No orders found</div>
+          ) : (
+            filteredOrders.map((order) => {
+              const isBooked =
+                order.courier?.bookingStatus === "booked" &&
+                Boolean(order.courier?.consignmentId)
+              const eligible = isOrderCourierEligible(order)
+              const codAmount = getOrderCodAmount(order)
+
+              return (
+                <div
+                  key={order._id}
+                  className={`p-4 space-y-3 ${
+                    selectedIds.includes(order._id) ? "bg-emerald-50/40" : "bg-white"
+                  }`}
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="flex items-start gap-3 min-w-0">
+                      <input
+                        type="checkbox"
+                        checked={selectedIds.includes(order._id)}
+                        onChange={() => toggleSelectOne(order._id)}
+                        aria-label={`Select order ${order.invoiceNumber || order._id}`}
+                        className="mt-1 w-4 h-4 rounded border-gray-300 text-emerald-600 focus:ring-emerald-600 shrink-0"
+                      />
+                      <div className="min-w-0">
+                        <div className="font-semibold text-sm text-gray-900 truncate">
+                          {order.invoiceNumber || `#ORD-${order._id.slice(-8).toUpperCase()}`}
+                        </div>
+                        <div className="text-sm font-medium text-gray-800 truncate">
+                          {order.customerName}
+                        </div>
+                        <div className="text-xs text-gray-500">
+                          {order.shippingAddress?.phone || "No phone saved"} •{" "}
+                          {new Date(order.createdAt).toLocaleDateString()}
+                        </div>
+                      </div>
+                    </div>
+                    <div className="text-right shrink-0">
+                      <div className="text-sm font-bold text-gray-900">
+                        ৳{order.totalAmount?.toLocaleString()}
+                      </div>
+                      <div className="text-[11px] text-gray-500">
+                        {order.paymentStatus === "paid"
+                          ? "Paid (COD ৳0)"
+                          : `COD ৳${codAmount.toLocaleString()}`}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span
+                        className={`inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium ${
+                          order.fulfillmentStatus === "delivered"
+                            ? "bg-green-100 text-green-800"
+                            : order.fulfillmentStatus === "shipped"
+                            ? "bg-blue-100 text-blue-800"
+                            : order.fulfillmentStatus === "processing"
+                            ? "bg-yellow-100 text-yellow-800"
+                            : order.fulfillmentStatus === "cancelled"
+                            ? "bg-red-100 text-red-800"
+                            : "bg-gray-100 text-gray-800"
+                        }`}
+                      >
+                        {order.fulfillmentStatus
+                          ? order.fulfillmentStatus.charAt(0).toUpperCase() +
+                            order.fulfillmentStatus.slice(1)
+                          : "Unfulfilled"}
+                      </span>
+                      {isBooked ? (
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium bg-emerald-100 text-emerald-800">
+                          <CheckCircle2 size={11} />
+                          {order.courier?.consignmentId}
+                        </span>
+                      ) : order.courier?.bookingStatus === "failed" ? (
+                        <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium bg-red-100 text-red-700">
+                          Booking Failed
+                        </span>
+                      ) : null}
+                    </div>
+
+                    <div className="flex items-center gap-1">
+                      {eligible && (
+                        <button
+                          onClick={() => openSingleCourierModal(order._id)}
+                          className="p-1.5 text-emerald-600 hover:bg-emerald-50 rounded-md"
+                          title="Send to Steadfast Courier"
+                        >
+                          <Truck size={16} />
+                        </button>
+                      )}
+                      <Link
+                        href={`/admin/orders/${order._id}`}
+                        className="p-1.5 text-gray-500 hover:bg-gray-100 rounded-md"
+                        title="View Order"
+                      >
+                        <Eye size={16} />
+                      </Link>
+                      <a
+                        href={`/api/orders/${order._id}/invoice`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        download={`Invoice-${order.invoiceNumber || order._id}.pdf`}
+                        className="p-1.5 text-blue-600 hover:bg-blue-50 rounded-md"
+                        title="Download Invoice PDF"
+                      >
+                        <Download size={16} />
+                      </a>
+                      <button
+                        onClick={() => deleteOrder(order._id)}
+                        className="p-1.5 text-red-500 hover:bg-red-50 rounded-md"
+                        title="Delete Order"
+                      >
+                        <Trash2 size={16} />
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              )
+            })
+          )}
+        </div>
+
+        {/* Desktop Table View (md+) */}
+        <div className="hidden md:block overflow-x-auto">
           <table className="w-full text-sm text-left text-gray-600">
             <thead className="bg-gray-50 border-b border-gray-200">
               <tr>

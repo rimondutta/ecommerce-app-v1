@@ -53,6 +53,8 @@ interface OrderDetail {
     name?: string;
     trackingId?: string;
     trackingUrl?: string;
+    consignmentId?: string;
+    bookingStatus?: string;
   };
   courierStatus?: string;
   estimatedDeliveryDate?: string;
@@ -76,6 +78,8 @@ export default function AdminOrderDetailsPage() {
     courierName: '', trackingId: '', courierStatus: '', estimatedDeliveryDate: '', timelineNote: '', timelineLocation: ''
   })
   const [savingCourier, setSavingCourier] = useState(false)
+  const [bookingSteadfast, setBookingSteadfast] = useState(false)
+  const [steadfastNotice, setSteadfastNotice] = useState<{ type: 'success' | 'error'; text: string } | null>(null)
 
   const fetchOrder = async () => {
     try {
@@ -196,6 +200,37 @@ export default function AdminOrderDetailsPage() {
     }
   }
 
+  const handleBookSteadfast = async () => {
+    if (!order) return
+    setBookingSteadfast(true)
+    setSteadfastNotice(null)
+    try {
+      const res = await fetch('/api/admin/orders/courier/steadfast', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ orderIds: [order._id] }),
+      })
+      const data = await res.json()
+      const item = data?.results?.[0]
+      if (res.ok && item?.success) {
+        setSteadfastNotice({
+          type: 'success',
+          text: `Booked with Steadfast (Consignment: ${item.consignmentId})`,
+        })
+        await fetchOrder()
+      } else {
+        setSteadfastNotice({
+          type: 'error',
+          text: item?.error || data?.error || 'Failed to book with Steadfast.',
+        })
+      }
+    } catch {
+      setSteadfastNotice({ type: 'error', text: 'Network error contacting Steadfast API.' })
+    } finally {
+      setBookingSteadfast(false)
+    }
+  }
+
   const deleteOrder = async () => {
     if (!window.confirm("Are you sure you want to delete this order? This action cannot be undone.")) return;
     setUpdating(true)
@@ -256,23 +291,25 @@ export default function AdminOrderDetailsPage() {
   }
 
   return (
-    <div className="max-w-5xl mx-auto space-y-6">
+    <div className="max-w-5xl mx-auto w-full min-w-0 space-y-4 sm:space-y-6">
       {/* Header */}
-      <div className="flex items-center justify-between">
-        <div className="flex items-center gap-4">
-          <Link href="/admin/orders" className="p-2 hover:bg-gray-100 rounded-full transition-colors">
+      <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 sm:gap-4">
+        <div className="flex items-start sm:items-center gap-3 min-w-0">
+          <Link href="/admin/orders" className="p-2 -ml-1 hover:bg-gray-100 rounded-full transition-colors shrink-0">
             <ArrowLeft size={20} className="text-gray-600" />
           </Link>
-          <div>
-            <h1 className="text-2xl font-bold text-gray-900">Order #{order._id.slice(-8).toUpperCase()}</h1>
-            <p className="text-sm text-gray-500 flex items-center gap-1 mt-1">
-              <Calendar size={14} />
-              {new Date(order.createdAt).toLocaleString()}
+          <div className="min-w-0">
+            <h1 className="text-xl sm:text-2xl font-bold text-gray-900 truncate">
+              Order #{order._id.slice(-8).toUpperCase()}
+            </h1>
+            <p className="text-xs sm:text-sm text-gray-500 flex items-center gap-1 mt-1">
+              <Calendar size={14} className="shrink-0" />
+              <span className="truncate">{new Date(order.createdAt).toLocaleString()}</span>
             </p>
           </div>
         </div>
-        <div className="flex items-center gap-2">
-           <span className={`inline-flex items-center px-3 py-1 rounded-full text-xs font-semibold uppercase tracking-wider ${
+        <div className="flex flex-wrap items-center gap-2">
+          <span className={`inline-flex items-center px-2.5 py-1 rounded-full text-xs font-semibold uppercase tracking-wider ${
             order.fulfillmentStatus === 'delivered' ? 'bg-green-100 text-green-800' : 
             order.fulfillmentStatus === 'shipped' ? 'bg-blue-100 text-blue-800' :
             order.fulfillmentStatus === 'processing' ? 'bg-yellow-100 text-yellow-800' :
@@ -280,7 +317,7 @@ export default function AdminOrderDetailsPage() {
           }`}>
             {order.fulfillmentStatus || 'Unfulfilled'}
           </span>
-          <span className={`inline-flex items-center px-3 py-1 rounded-full text-xs font-semibold uppercase tracking-wider ${
+          <span className={`inline-flex items-center px-2.5 py-1 rounded-full text-xs font-semibold uppercase tracking-wider ${
             order.paymentStatus === 'paid' ? 'bg-green-100 text-green-800' : 'bg-yellow-100 text-yellow-800'
           }`}>
             {order.paymentStatus || 'Pending'}
@@ -291,7 +328,7 @@ export default function AdminOrderDetailsPage() {
             target="_blank"
             rel="noopener noreferrer"
             download={`Invoice-${order.invoiceNumber || order._id}.pdf`}
-            className="inline-flex items-center gap-1.5 ml-2 px-3 py-1.5 text-xs font-medium text-blue-700 bg-blue-50 hover:bg-blue-100 rounded-md transition-colors"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-blue-700 bg-blue-50 hover:bg-blue-100 rounded-md transition-colors"
             title="Download Invoice PDF"
           >
             <Download size={14} />
@@ -309,7 +346,7 @@ export default function AdminOrderDetailsPage() {
           <button 
             onClick={deleteOrder}
             disabled={updating}
-            className="ml-2 p-1.5 text-red-600 hover:bg-red-50 rounded-md transition-colors disabled:opacity-50"
+            className="p-1.5 text-red-600 hover:bg-red-50 rounded-md transition-colors disabled:opacity-50"
             title="Delete Order"
           >
             <Trash2 size={18} />
@@ -317,14 +354,14 @@ export default function AdminOrderDetailsPage() {
         </div>
       </div>
 
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 sm:gap-6">
         {/* Left Column: Order Items & Status */}
-        <div className="lg:col-span-2 space-y-6">
+        <div className="lg:col-span-2 space-y-4 sm:space-y-6 min-w-0">
           
           {/* Status Updates */}
-          <div className="bg-white rounded-xl shadow-sm border border-gray-200 p-6">
-            <h2 className="text-lg font-semibold text-gray-900 mb-4">Update Status</h2>
-            <div className="flex flex-col sm:flex-row gap-6">
+          <div className="bg-white rounded-xl shadow-sm border border-gray-200 p-4 sm:p-6">
+            <h2 className="text-base sm:text-lg font-semibold text-gray-900 mb-4">Update Status</h2>
+            <div className="flex flex-col sm:flex-row gap-4 sm:gap-6">
               <div className="flex-1 space-y-2">
                 <label className="text-sm font-medium text-gray-700 block">Fulfillment Status</label>
                 <select 
@@ -356,25 +393,51 @@ export default function AdminOrderDetailsPage() {
           </div>
 
           {/* Courier Assignment */}
-          <div className="bg-white rounded-xl shadow-sm border border-gray-200 p-6 space-y-4">
-            <h2 className="text-lg font-semibold text-gray-900 flex items-center gap-2">
-              <Truck className="text-indigo-400" size={20} /> Courier Assignment
-            </h2>
+          <div className="bg-white rounded-xl shadow-sm border border-gray-200 p-4 sm:p-6 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <h2 className="text-base sm:text-lg font-semibold text-gray-900 flex items-center gap-2">
+                <Truck className="text-indigo-400 shrink-0" size={20} /> Courier Assignment
+              </h2>
+              {!(order.courier?.bookingStatus === 'booked' && order.courier?.consignmentId) && (
+                <button
+                  onClick={handleBookSteadfast}
+                  disabled={bookingSteadfast || updating}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white bg-emerald-600 hover:bg-emerald-700 rounded-md disabled:opacity-50 transition-colors"
+                >
+                  <Truck size={14} />
+                  {bookingSteadfast ? 'Booking…' : 'Send to Steadfast'}
+                </button>
+              )}
+            </div>
+
+            {steadfastNotice && (
+              <div
+                className={`text-xs px-3 py-2 rounded-lg border ${
+                  steadfastNotice.type === 'success'
+                    ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                    : 'bg-red-50 border-red-200 text-red-700'
+                }`}
+              >
+                {steadfastNotice.text}
+              </div>
+            )}
 
             {/* Current courier badge */}
             {order.courier?.name && (
-              <div className="flex items-center gap-3 px-4 py-3 bg-indigo-50 border border-indigo-100 rounded-xl text-sm">
-                <Truck size={16} className="text-indigo-500" />
+              <div className="flex flex-wrap items-center gap-2 sm:gap-3 px-3 sm:px-4 py-3 bg-indigo-50 border border-indigo-100 rounded-xl text-sm">
+                <Truck size={16} className="text-indigo-500 shrink-0" />
                 <span className="font-medium text-indigo-800">{order.courier.name}</span>
-                {order.courier.trackingId && (
+                {(order.courier.consignmentId || order.courier.trackingId) && (
                   <>
                     <span className="text-indigo-300">·</span>
-                    <code className="text-indigo-700">{order.courier.trackingId}</code>
+                    <code className="text-indigo-700 break-all">
+                      {order.courier.consignmentId || order.courier.trackingId}
+                    </code>
                   </>
                 )}
                 {order.courier.trackingUrl && (
                   <a href={order.courier.trackingUrl} target="_blank" rel="noopener noreferrer"
-                     className="ml-auto flex items-center gap-1 text-xs text-indigo-600 hover:text-indigo-800 font-medium">
+                     className="sm:ml-auto flex items-center gap-1 text-xs text-indigo-600 hover:text-indigo-800 font-medium">
                     <Link2 size={12} /> Track Live
                   </a>
                 )}
@@ -479,7 +542,7 @@ export default function AdminOrderDetailsPage() {
               </div>
             </div>
 
-            <div className="flex items-center justify-between pt-2 border-t border-gray-100">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-2 border-t border-gray-100">
               <div>
                 {order.estimatedDeliveryDate && (
                   <p className="text-xs text-gray-500">
@@ -488,14 +551,14 @@ export default function AdminOrderDetailsPage() {
                 )}
                 {order.courierStatus && (
                   <p className="text-xs text-gray-500 mt-0.5">
-                    Courier status: <span className="font-medium text-gray-700 capitalize">{order.courierStatus.replace('_', ' ')}</span>
+                    Courier status: <span className="font-medium text-gray-700 capitalize">{order.courierStatus.replace(/_/g, ' ')}</span>
                   </p>
                 )}
               </div>
               <button
                 onClick={saveCourierInfo}
                 disabled={savingCourier || updating}
-                className="inline-flex items-center gap-2 px-4 py-2 bg-indigo-600 text-white text-sm font-medium rounded-lg hover:bg-indigo-700 disabled:opacity-50 transition-colors"
+                className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-4 py-2 bg-indigo-600 text-white text-sm font-medium rounded-lg hover:bg-indigo-700 disabled:opacity-50 transition-colors"
               >
                 <Save size={14} /> {savingCourier ? 'Saving…' : 'Save Courier Info'}
               </button>
@@ -524,33 +587,33 @@ export default function AdminOrderDetailsPage() {
 
           {/* Items */}
           <div className="bg-white rounded-xl shadow-sm border border-gray-200 overflow-hidden">
-            <div className="p-6 border-b border-gray-200 flex items-center gap-2">
+            <div className="p-4 sm:p-6 border-b border-gray-200 flex items-center gap-2">
               <Package className="text-gray-400" size={20} />
-              <h2 className="text-lg font-semibold text-gray-900">Items Ordered</h2>
+              <h2 className="text-base sm:text-lg font-semibold text-gray-900">Items Ordered</h2>
             </div>
             <div className="divide-y divide-gray-100">
               {order.items?.map((item: OrderItem, i: number) => (
-                <div key={i} className="p-6 flex items-center gap-4">
-                  <div className="w-16 h-16 bg-gray-50 rounded-lg border border-gray-200 relative overflow-hidden flex-shrink-0">
+                <div key={i} className="p-4 sm:p-6 flex items-start sm:items-center gap-3 sm:gap-4">
+                  <div className="w-14 h-14 sm:w-16 sm:h-16 bg-gray-50 rounded-lg border border-gray-200 relative overflow-hidden flex-shrink-0">
                     <Image src={item.image || "/placeholder.jpg"} alt={item.title} fill className="object-cover" sizes="64px" />
                   </div>
                   <div className="flex-1 min-w-0">
-                    <h3 className="text-sm font-medium text-gray-900 truncate">{item.title}</h3>
-                    <p className="text-sm text-gray-500 mt-1">
+                    <h3 className="text-sm font-medium text-gray-900 break-words sm:truncate">{item.title}</h3>
+                    <p className="text-xs sm:text-sm text-gray-500 mt-1 break-words">
                       {item.variantOptions 
                         ? Object.values(item.variantOptions).join(" | ")
                         : [item.color !== "Default" ? item.color : null, item.size !== "Default" ? item.size : null].filter(Boolean).join(" | ")
                       }
                     </p>
                   </div>
-                  <div className="text-right">
-                    <p className="text-sm font-medium text-gray-900">৳{item.price?.toLocaleString()} × {item.quantity}</p>
+                  <div className="text-right shrink-0">
+                    <p className="text-xs sm:text-sm font-medium text-gray-900">৳{item.price?.toLocaleString()} × {item.quantity}</p>
                     <p className="text-sm font-bold text-gray-900 mt-1">৳{(item.price * item.quantity)?.toLocaleString()}</p>
                   </div>
                 </div>
               ))}
             </div>
-            <div className="bg-gray-50 p-6 space-y-3 border-t border-gray-200">
+            <div className="bg-gray-50 p-4 sm:p-6 space-y-3 border-t border-gray-200">
               <div className="flex justify-between text-sm">
                 <span className="text-gray-500">Subtotal</span>
                 <span className="font-medium text-gray-900">৳{(order.totalAmount - (order.shippingCost || 0)).toLocaleString()}</span>
@@ -568,33 +631,33 @@ export default function AdminOrderDetailsPage() {
         </div>
 
         {/* Right Column: Customer Info */}
-        <div className="space-y-6">
-          <div className="bg-white rounded-xl shadow-sm border border-gray-200 p-6">
-            <h2 className="text-lg font-semibold text-gray-900 mb-4 flex items-center gap-2">
-              <User className="text-gray-400" size={20} /> Customer
+        <div className="space-y-4 sm:space-y-6 min-w-0">
+          <div className="bg-white rounded-xl shadow-sm border border-gray-200 p-4 sm:p-6">
+            <h2 className="text-base sm:text-lg font-semibold text-gray-900 mb-4 flex items-center gap-2">
+              <User className="text-gray-400 shrink-0" size={20} /> Customer
             </h2>
             <div className="space-y-3 text-sm">
-              <p className="font-medium text-gray-900">{order.customerName}</p>
-              <div className="flex items-center gap-2 text-gray-600">
-                <Mail size={14} className="text-gray-400" />
-                <a href={`mailto:${order.customerEmail}`} className="hover:text-blue-600 transition-colors">
+              <p className="font-medium text-gray-900 break-words">{order.customerName}</p>
+              <div className="flex items-center gap-2 text-gray-600 min-w-0">
+                <Mail size={14} className="text-gray-400 shrink-0" />
+                <a href={`mailto:${order.customerEmail}`} className="hover:text-blue-600 transition-colors break-all">
                   {order.customerEmail}
                 </a>
               </div>
               <div className="flex items-center gap-2 text-gray-600">
-                <Phone size={14} className="text-gray-400" />
-                <a href={order.shippingAddress?.phone ? `tel:${order.shippingAddress?.phone}` : '#'} className="hover:text-blue-600 transition-colors">
+                <Phone size={14} className="text-gray-400 shrink-0" />
+                <a href={order.shippingAddress?.phone ? `tel:${order.shippingAddress?.phone}` : '#'} className="hover:text-blue-600 transition-colors break-all">
                   {order.shippingAddress?.phone || 'No phone saved'}
                 </a>
               </div>
             </div>
           </div>
 
-          <div className="bg-white rounded-xl shadow-sm border border-gray-200 p-6">
-            <h2 className="text-lg font-semibold text-gray-900 mb-4 flex items-center gap-2">
-              <MapPin className="text-gray-400" size={20} /> Shipping Address
+          <div className="bg-white rounded-xl shadow-sm border border-gray-200 p-4 sm:p-6">
+            <h2 className="text-base sm:text-lg font-semibold text-gray-900 mb-4 flex items-center gap-2">
+              <MapPin className="text-gray-400 shrink-0" size={20} /> Shipping Address
             </h2>
-            <div className="text-sm text-gray-600 space-y-1">
+            <div className="text-sm text-gray-600 space-y-1 break-words">
               <p className="font-medium text-gray-900">{order.customerName}</p>
               <p>{order.shippingAddress?.addressLine1}</p>
               <p>{order.shippingAddress?.city}{order.shippingAddress?.postcode ? `, ${order.shippingAddress?.postcode}` : ''}</p>
@@ -602,9 +665,9 @@ export default function AdminOrderDetailsPage() {
             </div>
           </div>
           
-          <div className="bg-white rounded-xl shadow-sm border border-gray-200 p-6">
-            <h2 className="text-lg font-semibold text-gray-900 mb-4 flex items-center gap-2">
-              <CreditCard className="text-gray-400" size={20} /> Payment Method
+          <div className="bg-white rounded-xl shadow-sm border border-gray-200 p-4 sm:p-6">
+            <h2 className="text-base sm:text-lg font-semibold text-gray-900 mb-4 flex items-center gap-2">
+              <CreditCard className="text-gray-400 shrink-0" size={20} /> Payment Method
             </h2>
             <p className="text-sm text-gray-900 capitalize font-medium">
               {order.paymentMethod === 'cod' ? 'Cash on Delivery' : 
