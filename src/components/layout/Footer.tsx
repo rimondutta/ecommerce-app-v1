@@ -210,28 +210,28 @@ export default function Footer() {
             <h4 className="font-bold text-[15px] sm:text-base text-stone-900">Company</h4>
             <ul className="flex flex-col gap-2.5 text-sm text-stone-500 font-normal">
               <li>
-                <Link href="/about" className="hover:text-stone-900 transition-colors">
+                <Link href="/about" prefetch={false} className="hover:text-stone-900 transition-colors">
                   About Us
                 </Link>
               </li>
               <li>
-                <Link href="/blogs" className="hover:text-stone-900 transition-colors">
+                <Link href="/blogs" prefetch={false} className="hover:text-stone-900 transition-colors">
                   Blog
                 </Link>
               </li>
               <li>
-                <Link href="/reviews" className="hover:text-stone-900 transition-colors">
+                <Link href="/reviews" prefetch={false} className="hover:text-stone-900 transition-colors">
                   Customer Reviews
                 </Link>
               </li>
               <li>
-                <Link href="#" className="hover:text-stone-900 transition-colors">
-                  Business Programs
+                <Link href="/products" prefetch={false} className="hover:text-stone-900 transition-colors">
+                  Shop Collection
                 </Link>
               </li>
               <li>
-                <Link href="#" className="hover:text-stone-900 transition-colors">
-                  Become a Vendor
+                <Link href="/contact" prefetch={false} className="hover:text-stone-900 transition-colors">
+                  Partner With Us
                 </Link>
               </li>
             </ul>
@@ -242,28 +242,18 @@ export default function Footer() {
             <h4 className="font-bold text-[15px] sm:text-base text-stone-900">Support</h4>
             <ul className="flex flex-col gap-2.5 text-sm text-stone-500 font-normal">
               <li>
-                <Link href="/contact" className="hover:text-stone-900 transition-colors">
+                <Link href="/contact" prefetch={false} className="hover:text-stone-900 transition-colors">
                   Help Center
                 </Link>
               </li>
               <li>
-                <Link href="/track-order" className="hover:text-stone-900 transition-colors">
+                <Link href="/track-order" prefetch={false} className="hover:text-stone-900 transition-colors">
                   Track Order
                 </Link>
               </li>
               <li>
-                <Link href="#" className="hover:text-stone-900 transition-colors">
-                  Shipping Info
-                </Link>
-              </li>
-              <li>
-                <Link href="#" className="hover:text-stone-900 transition-colors">
+                <Link href="/returns" prefetch={false} className="hover:text-stone-900 transition-colors">
                   Returns &amp; Exchanges
-                </Link>
-              </li>
-              <li>
-                <Link href="#" className="hover:text-stone-900 transition-colors">
-                  FAQ
                 </Link>
               </li>
             </ul>
@@ -373,18 +363,18 @@ export default function Footer() {
               </span>
             </p>
             <div className="flex items-center gap-6 flex-wrap justify-center text-stone-500">
-              <Link href="/privacy" className="hover:text-stone-900 transition-colors">
+              <Link href="/privacy" prefetch={false} className="hover:text-stone-900 transition-colors">
                 Privacy Policy
               </Link>
-              <Link href="/terms" className="hover:text-stone-900 transition-colors">
+              <Link href="/terms" prefetch={false} className="hover:text-stone-900 transition-colors">
                 Terms of Use
               </Link>
-              <Link href="/returns" className="hover:text-stone-900 transition-colors">
+              <Link href="/returns" prefetch={false} className="hover:text-stone-900 transition-colors">
                 Returns
               </Link>
-              <Link href="/sitemap" className="hover:text-stone-900 transition-colors">
+              <a href="/sitemap.xml" className="hover:text-stone-900 transition-colors">
                 Sitemap
-              </Link>
+              </a>
             </div>
           </div>
         </div>
