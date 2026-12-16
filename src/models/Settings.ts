@@ -35,12 +35,46 @@ const CourierConfigSchema = new mongoose.Schema({
   notes: { type: String, default: '' },
 });
 
+const PaymentMethodConfigSchema = new mongoose.Schema({
+  enabled: { type: Boolean, default: true },
+  label: { type: String, required: true },
+  description: { type: String, default: '' },
+});
+
+const PaymentMethodsSchema = new mongoose.Schema({
+  cod: {
+    type: PaymentMethodConfigSchema,
+    default: () => ({
+      enabled: true,
+      label: 'Cash on Delivery',
+      description: 'Pay when your order arrives',
+    }),
+  },
+  bkash: {
+    type: PaymentMethodConfigSchema,
+    default: () => ({
+      enabled: false,
+      label: 'bKash',
+      description: 'Instant mobile transfer',
+    }),
+  },
+  card: {
+    type: PaymentMethodConfigSchema,
+    default: () => ({
+      enabled: true,
+      label: 'Credit / Debit Card',
+      description: 'Visa, Mastercard, Amex',
+    }),
+  },
+});
+
 const SettingsSchema = new mongoose.Schema(
   {
     // Singleton key — always "global"
     key: { type: String, default: 'global', unique: true },
     facebookPixel: { type: FacebookPixelSchema, default: () => ({}) },
     shipping: { type: ShippingSchema, default: () => ({}) },
+    paymentMethods: { type: PaymentMethodsSchema, default: () => ({}) },
     couriers: { type: [CourierConfigSchema], default: () => [] },
   },
   { timestamps: true }

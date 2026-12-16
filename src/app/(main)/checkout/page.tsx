@@ -32,26 +32,29 @@ const STEPS = [
   { id: "confirm", label: "Review", icon: CheckCircle2 },
 ];
 
-const PAYMENT_METHODS = [
-  {
-    key: "cod",
+const PAYMENT_METHOD_ICONS: Record<string, string> = {
+  cod: "💵",
+  bkash: "📱",
+  card: "💳",
+};
+
+const DEFAULT_PAYMENT_METHODS = {
+  cod: {
+    enabled: true,
     label: "Cash on Delivery",
-    desc: "Pay when your order arrives",
-    icon: "💵",
+    description: "Pay when your order arrives",
   },
-  {
-    key: "bkash",
+  bkash: {
+    enabled: false,
     label: "bKash",
-    desc: "Instant mobile transfer",
-    icon: "📱",
+    description: "Instant mobile transfer",
   },
-  {
-    key: "card",
+  card: {
+    enabled: true,
     label: "Credit / Debit Card",
-    desc: "Visa, Mastercard, Amex",
-    icon: "💳",
+    description: "Visa, Mastercard, Amex",
   },
-];
+};
 
 export default function CheckoutPage() {
   const { items, total, clearCart } = useCart();
@@ -71,6 +74,7 @@ export default function CheckoutPage() {
     freeShippingZone: "all" as "all" | "inside_dhaka" | "outside_dhaka",
   });
   const [shippingConfigLoaded, setShippingConfigLoaded] = useState(false);
+  const [paymentMethodsConfig, setPaymentMethodsConfig] = useState(DEFAULT_PAYMENT_METHODS);
 
   const [form, setForm] = useState({
     name: session?.user?.name || "",
@@ -153,6 +157,25 @@ export default function CheckoutPage() {
       })
       .catch(() => { })
       .finally(() => setShippingConfigLoaded(true));
+    fetch("/api/settings/payments")
+      .then((r) => r.json())
+      .then((data) => {
+        if (data.paymentMethods) {
+          setPaymentMethodsConfig(data.paymentMethods);
+          const enabledKeys = (["cod", "bkash", "card"] as const).filter(
+            (k) => data.paymentMethods[k]?.enabled
+          );
+          if (enabledKeys.length > 0) {
+            setForm((prev) => ({
+              ...prev,
+              paymentMethod: enabledKeys.includes(prev.paymentMethod as "cod" | "bkash" | "card")
+                ? prev.paymentMethod
+                : enabledKeys[0],
+            }));
+          }
+        }
+      })
+      .catch(() => { });
   }, []);
 
   // Track InitiateCheckout when a customer lands on the checkout page with items
@@ -494,43 +517,47 @@ export default function CheckoutPage() {
                     <p className="text-xs font-bold text-gray-500 uppercase tracking-widest mb-1">
                       Pay With
                     </p>
-                    {PAYMENT_METHODS.map((method) => {
-                      const isSelected = form.paymentMethod === method.key;
-                      return (
-                        <button
-                          key={method.key}
-                          onClick={() => updateField("paymentMethod", method.key)}
-                          className={cn(
-                            "w-full flex items-center gap-4 px-5 py-4 rounded-xl border text-left transition-all duration-200",
-                            isSelected
-                              ? "border-amber-400 bg-amber-50 shadow-sm"
-                              : "border-gray-200 bg-white hover:border-gray-300 hover:bg-gray-50"
-                          )}
-                        >
-                          <span className="text-2xl">{method.icon}</span>
-                          <div className="flex-1">
-                            <p className="font-semibold text-sm text-black">
-                              {method.label}
-                            </p>
-                            <p className="text-xs text-gray-500 mt-0.5">
-                              {method.desc}
-                            </p>
-                          </div>
-                          <div
+                    {(["cod", "bkash", "card"] as const)
+                      .filter((key) => paymentMethodsConfig[key]?.enabled)
+                      .map((key) => {
+                        const method = paymentMethodsConfig[key];
+                        const isSelected = form.paymentMethod === key;
+                        return (
+                          <button
+                            key={key}
+                            type="button"
+                            onClick={() => updateField("paymentMethod", key)}
                             className={cn(
-                              "w-5 h-5 rounded-full border-2 flex items-center justify-center shrink-0 transition-all",
+                              "w-full flex items-center gap-4 px-5 py-4 rounded-xl border text-left transition-all duration-200",
                               isSelected
-                                ? "border-amber-500 bg-amber-500"
-                                : "border-gray-300"
+                                ? "border-amber-400 bg-amber-50 shadow-sm"
+                                : "border-gray-200 bg-white hover:border-gray-300 hover:bg-gray-50"
                             )}
                           >
-                            {isSelected && (
-                              <div className="w-2 h-2 rounded-full bg-white" />
-                            )}
-                          </div>
-                        </button>
-                      );
-                    })}
+                            <span className="text-2xl">{PAYMENT_METHOD_ICONS[key]}</span>
+                            <div className="flex-1">
+                              <p className="font-semibold text-sm text-black">
+                                {method.label}
+                              </p>
+                              <p className="text-xs text-gray-500 mt-0.5">
+                                {method.description}
+                              </p>
+                            </div>
+                            <div
+                              className={cn(
+                                "w-5 h-5 rounded-full border-2 flex items-center justify-center shrink-0 transition-all",
+                                isSelected
+                                  ? "border-amber-500 bg-amber-500"
+                                  : "border-gray-300"
+                              )}
+                            >
+                              {isSelected && (
+                                <div className="w-2 h-2 rounded-full bg-white" />
+                              )}
+                            </div>
+                          </button>
+                        );
+                      })}
                   </div>
 
                   <div className="pt-2">
@@ -571,7 +598,7 @@ export default function CheckoutPage() {
                       {[
                         ["আপনার নাম:", form.name],
                         ["মোবাইল নাম্বার", form.phone],
-                        ["পেমেন্ট", form.paymentMethod === "cod" ? "Cash on Delivery" : form.paymentMethod === "bkash" ? "bKash" : "Card"],
+                        ["পেমেন্ট", paymentMethodsConfig[form.paymentMethod as "cod" | "bkash" | "card"]?.label || form.paymentMethod],
                         ["ডেলিভারি", form.shippingZone === "outside_dhaka" ? (shippingConfig.outsideLabel || "চট্টগ্রামের বাইরে") : (shippingConfig.insideLabel || "চট্টগ্রামের ভিতরে")],
                         ["ঠিকানা:", `${form.address}, ${form.city}`],
                       ].map(([label, value]) => (

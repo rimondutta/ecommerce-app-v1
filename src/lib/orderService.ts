@@ -2,6 +2,7 @@ import connectToDatabase from '@/lib/db';
 import Order from '@/models/Order';
 import Product from '@/models/Product';
 import Coupon from '@/models/Coupon';
+import Settings from '@/models/Settings';
 import { calculateOrderPricing, CheckoutInputItem } from '@/lib/pricing';
 import { logger } from '@/lib/logger';
 import crypto from 'crypto';
@@ -51,6 +52,23 @@ export interface CreateOrderResult {
 export async function restoreOrderInventory(orderId: string): Promise<boolean> {
   try {
     await connectToDatabase();
+
+  // ── 0. Enforce Admin-Configured Payment Method Availability ──
+  const settingsDoc = (await Settings.findOne({ key: 'global' }).lean()) as {
+    paymentMethods?: Record<string, { enabled?: boolean }>;
+  } | null;
+  const pmSettings = settingsDoc?.paymentMethods;
+  const defaultEnabled: Record<string, boolean> = {
+    cod: true,
+    bkash: false,
+    card: true,
+  };
+  const isMethodEnabled =
+    pmSettings?.[paymentMethod]?.enabled ?? defaultEnabled[paymentMethod] ?? false;
+
+  if (!isMethodEnabled) {
+    throw new Error('Selected payment method is currently unavailable.');
+  }
     const order = await Order.findById(orderId);
     if (!order || order.inventoryRestored) {
       return false;
@@ -128,6 +146,23 @@ export async function createStoreOrder(params: CreateOrderParams): Promise<Creat
   }
 
   await connectToDatabase();
+
+  // ── 0. Enforce Admin-Configured Payment Method Availability ──
+  const settingsDoc = (await Settings.findOne({ key: 'global' }).lean()) as {
+    paymentMethods?: Record<string, { enabled?: boolean }>;
+  } | null;
+  const pmSettings = settingsDoc?.paymentMethods;
+  const defaultEnabled: Record<string, boolean> = {
+    cod: true,
+    bkash: false,
+    card: true,
+  };
+  const isMethodEnabled =
+    pmSettings?.[paymentMethod]?.enabled ?? defaultEnabled[paymentMethod] ?? false;
+
+  if (!isMethodEnabled) {
+    throw new Error('Selected payment method is currently unavailable.');
+  }
 
   // ── 1. Authoritative Server-Side Price & Inventory Verification ──
   const pricing = await calculateOrderPricing({

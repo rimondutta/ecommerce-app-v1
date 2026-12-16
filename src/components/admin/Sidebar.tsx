@@ -6,7 +6,7 @@ import { usePathname } from "next/navigation"
 import { signOut, useSession } from "next-auth/react"
 import {
   Home, ShoppingCart, Tag, Users, BarChart2,
-  Ticket, Store, LogOut, Plus, UserPlus, Image as ImageIcon, Layers, Sliders, Truck, MessageSquare, FileText, Package, Sparkles,
+  Ticket, Store, LogOut, Plus, UserPlus, Image as ImageIcon, Layers, Sliders, Truck, MessageSquare, FileText, Package, Sparkles, CreditCard,
   Menu as MenuIcon
 } from "lucide-react"
 
@@ -30,6 +30,7 @@ export default function Sidebar() {
     { name: "Add User", href: "/admin/users/add", icon: UserPlus },
     { name: "Pixel Settings", href: "/admin/settings/pixel", icon: BarChart2 },
     { name: "Shipping Settings", href: "/admin/settings/shipping", icon: Truck },
+    { name: "Payment Settings", href: "/admin/settings/payments", icon: CreditCard },
     { name: "Courier APIs", href: "/admin/settings/couriers", icon: Package },
     { name: "AI Settings", href: "/admin/settings/ai", icon: Sparkles },
   ]
