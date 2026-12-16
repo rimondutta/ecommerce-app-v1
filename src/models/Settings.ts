@@ -7,7 +7,9 @@ const FacebookPixelSchema = new mongoose.Schema({
 });
 
 const ShippingSchema = new mongoose.Schema({
-  insideDhakaRate: { type: Number, default: 120 },
+  insideLabel: { type: String, default: 'চট্টগ্রামের ভিতরে' },
+  outsideLabel: { type: String, default: 'চট্টগ্রামের বাইরে' },
+  insideDhakaRate: { type: Number, default: 70 },
   outsideDhakaRate: { type: Number, default: 150 },
   freeShippingEnabled: { type: Boolean, default: false },
   freeShippingMinOrder: { type: Number, default: 0 },   // 0 = always free when enabled

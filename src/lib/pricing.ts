@@ -198,7 +198,7 @@ export async function calculateOrderPricing(
   const settings = await Settings.findOne({ key: 'global' }).lean() as SettingsDoc | null;
   const shippingSettings = settings?.shipping ?? {};
 
-  const insideDhakaRate = Number(shippingSettings.insideDhakaRate ?? 120);
+  const insideDhakaRate = Number(shippingSettings.insideDhakaRate ?? 70);
   const outsideDhakaRate = Number(shippingSettings.outsideDhakaRate ?? 150);
   const freeShippingEnabled = Boolean(shippingSettings.freeShippingEnabled ?? false);
   const freeShippingMinOrder = Number(shippingSettings.freeShippingMinOrder ?? 0);

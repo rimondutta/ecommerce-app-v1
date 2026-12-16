@@ -62,7 +62,9 @@ export default function CheckoutPage() {
   const [step, setStep] = useState(0);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [shippingConfig, setShippingConfig] = useState({
-    insideDhakaRate: 120,
+    insideLabel: "চট্টগ্রামের ভিতরে",
+    outsideLabel: "চট্টগ্রামের বাইরে",
+    insideDhakaRate: 70,
     outsideDhakaRate: 150,
     freeShippingEnabled: false,
     freeShippingMinOrder: 0,
@@ -137,7 +139,12 @@ export default function CheckoutPage() {
     fetch("/api/settings/shipping")
       .then((r) => r.json())
       .then((data) => {
-        setShippingConfig(data);
+        setShippingConfig((prev) => ({
+          ...prev,
+          ...data,
+          insideLabel: data.insideLabel || prev.insideLabel,
+          outsideLabel: data.outsideLabel || prev.outsideLabel,
+        }));
         // If free shipping covers ALL zones, lock shippingZone to inside_dhaka
         // so the order is always submitted with a valid zone even when picker is hidden
         if (data.freeShippingEnabled && data.freeShippingZone === "all") {
@@ -423,8 +430,8 @@ export default function CheckoutPage() {
                       </div>
                       <div className="grid grid-cols-2 gap-3">
                         {[
-                          { key: "inside_dhaka", label: "Inside Dhaka", charge: shippingConfig.insideDhakaRate, icon: "🏙️" },
-                          { key: "outside_dhaka", label: "Outside Dhaka", charge: shippingConfig.outsideDhakaRate, icon: "🚚" },
+                          { key: "inside_dhaka", label: shippingConfig.insideLabel || "চট্টগ্রামের ভিতরে", charge: shippingConfig.insideDhakaRate, icon: "🏙️" },
+                          { key: "outside_dhaka", label: shippingConfig.outsideLabel || "চট্টগ্রামের বাইরে", charge: shippingConfig.outsideDhakaRate, icon: "🚚" },
                         ].map((zone) => {
                           const isSelected = form.shippingZone === zone.key;
                           const zoneFree =
@@ -565,7 +572,7 @@ export default function CheckoutPage() {
                         ["আপনার নাম:", form.name],
                         ["মোবাইল নাম্বার", form.phone],
                         ["পেমেন্ট", form.paymentMethod === "cod" ? "Cash on Delivery" : form.paymentMethod === "bkash" ? "bKash" : "Card"],
-                        ["ডেলিভারি", form.shippingZone === "outside_dhaka" ? "Outside Dhaka" : "Inside Dhaka"],
+                        ["ডেলিভারি", form.shippingZone === "outside_dhaka" ? (shippingConfig.outsideLabel || "চট্টগ্রামের বাইরে") : (shippingConfig.insideLabel || "চট্টগ্রামের ভিতরে")],
                         ["ঠিকানা:", `${form.address}, ${form.city}`],
                       ].map(([label, value]) => (
                         <div key={label} className="space-y-0.5">
@@ -855,7 +862,7 @@ export default function CheckoutPage() {
                   <span className="text-gray-500 font-medium">
                     Shipping
                     <span className="ml-1.5 text-[10px] text-gray-400">
-                      ({form.shippingZone === "outside_dhaka" ? "Outside Dhaka" : "Inside Dhaka"})
+                      ({form.shippingZone === "outside_dhaka" ? (shippingConfig.outsideLabel || "চট্টগ্রামের বাইরে") : (shippingConfig.insideLabel || "চট্টগ্রামের ভিতরে")})
                     </span>
                   </span>
                   {qualifiesForFreeShipping ? (
