@@ -113,3 +113,97 @@ export function getTrackingSteps(
 
   return steps;
 }
+
+export type InternalCourierStatus =
+  | 'pending'
+  | 'in_review'
+  | 'picked_up'
+  | 'in_transit'
+  | 'out_for_delivery'
+  | 'delivered'
+  | 'partial_delivered'
+  | 'cancelled'
+  | 'returned'
+  | 'failed';
+
+export type InternalFulfillmentStatus =
+  | 'unfulfilled'
+  | 'processing'
+  | 'shipped'
+  | 'delivered'
+  | 'cancelled';
+
+/**
+ * Map Steadfast webhook / API status strings to internal courierStatus and fulfillmentStatus.
+ */
+export function mapSteadfastStatus(steadfastStatus: string): {
+  courierStatus: InternalCourierStatus;
+  fulfillmentStatus?: InternalFulfillmentStatus;
+  title: string;
+  description: string;
+} {
+  const normalized = steadfastStatus.trim().toLowerCase().replace(/[\s-]+/g, '_');
+
+  switch (normalized) {
+    case 'in_review':
+      return {
+        courierStatus: 'in_review',
+        fulfillmentStatus: 'processing',
+        title: 'In Review',
+        description: 'Parcel is under review by Steadfast Courier.',
+      };
+    case 'pending':
+      return {
+        courierStatus: 'pending',
+        fulfillmentStatus: 'processing',
+        title: 'Pending Pickup',
+        description: 'Parcel is queued for pickup by Steadfast Courier.',
+      };
+    case 'delivered':
+    case 'delivered_approval_pending':
+      return {
+        courierStatus: 'delivered',
+        fulfillmentStatus: 'delivered',
+        title: 'Delivered',
+        description: 'Parcel has been delivered to the customer.',
+      };
+    case 'partial_delivered':
+    case 'partial_delivered_approval_pending':
+      return {
+        courierStatus: 'partial_delivered',
+        fulfillmentStatus: 'delivered',
+        title: 'Partial Delivered',
+        description: 'Parcel was partially delivered to the customer.',
+      };
+    case 'cancelled':
+    case 'cancelled_approval_pending':
+      return {
+        courierStatus: 'cancelled',
+        fulfillmentStatus: 'cancelled',
+        title: 'Cancelled',
+        description: 'Shipment was cancelled in Steadfast Courier.',
+      };
+    case 'returned':
+    case 'unknown':
+    case 'unknown_approval_pending':
+      return {
+        courierStatus: 'returned',
+        title: 'Returned',
+        description: 'Parcel is being returned by Steadfast Courier.',
+      };
+    case 'hold':
+      return {
+        courierStatus: 'in_transit',
+        fulfillmentStatus: 'shipped',
+        title: 'On Hold',
+        description: 'Parcel is currently on hold at Steadfast hub.',
+      };
+    default:
+      return {
+        courierStatus: 'in_transit',
+        fulfillmentStatus: 'shipped',
+        title: `Courier Update: ${steadfastStatus}`,
+        description: `Steadfast reported status: ${steadfastStatus}`,
+      };
+  }
+}

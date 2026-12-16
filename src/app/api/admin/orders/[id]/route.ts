@@ -90,7 +90,13 @@ export async function PUT(
       const { getCourierTrackingUrl } = await import('@/lib/courier');
       const trackingUrl = data.trackingUrl || data.courier?.trackingUrl || getCourierTrackingUrl(courierName, trackingId);
 
+      const existingCourier =
+        typeof oldOrder.courier?.toObject === 'function'
+          ? oldOrder.courier.toObject()
+          : (oldOrder.courier || {});
+
       updatePayload.courier = {
+        ...existingCourier,
         name: courierName,
         code: courierName.toLowerCase().replace(/\s+/g, '-'),
         trackingId,

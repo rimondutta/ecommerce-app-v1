@@ -3,6 +3,31 @@ import { getServerSession } from 'next-auth';
 import { authOptions } from '@/lib/auth';
 import connectToDatabase from '@/lib/db';
 import Settings from '@/models/Settings';
+import { encryptApiKey, decryptApiKey } from '@/lib/ai/crypto';
+
+function maskSecret(val?: string): string {
+  if (!val) return '';
+  const plain = decryptApiKey(val);
+  if (!plain) return '';
+  if (plain.length <= 4) return '••••';
+  return `••••••••${plain.slice(-4)}`;
+}
+
+function isMaskedValue(val?: string): boolean {
+  return Boolean(val && val.includes('••••'));
+}
+
+function sanitizeCouriers(couriers: Array<Record<string, unknown>>) {
+  return couriers.map((c) => {
+    const plain = typeof c.toObject === 'function' ? (c.toObject() as Record<string, unknown>) : { ...c };
+    return {
+      ...plain,
+      apiKey: maskSecret(plain.apiKey as string | undefined),
+      apiSecret: maskSecret(plain.apiSecret as string | undefined),
+      webhookSecret: maskSecret(plain.webhookSecret as string | undefined),
+    };
+  });
+}
 
 /** GET /api/admin/settings/couriers — list all courier configs */
 export async function GET() {
@@ -19,7 +44,7 @@ export async function GET() {
       { upsert: true, new: true, setDefaultsOnInsert: true }
     );
 
-    return NextResponse.json({ couriers: settings.couriers ?? [] });
+    return NextResponse.json({ couriers: sanitizeCouriers(settings.couriers ?? []) });
   } catch (error: unknown) {
     return NextResponse.json({ error: error instanceof Error ? (error as Error).message : String(error) }, { status: 500 });
   }
@@ -52,13 +77,22 @@ export async function POST(req: Request) {
       { key: 'global' },
       {
         $push: {
-          couriers: { name, code, apiKey: apiKey || '', apiSecret: apiSecret || '', webhookSecret: webhookSecret || '', trackingUrlPattern: trackingUrlPattern || '', enabled: Boolean(enabled), notes: notes || '' },
+          couriers: {
+            name,
+            code,
+            apiKey: apiKey ? encryptApiKey(String(apiKey).trim()) : '',
+            apiSecret: apiSecret ? encryptApiKey(String(apiSecret).trim()) : '',
+            webhookSecret: webhookSecret ? encryptApiKey(String(webhookSecret).trim()) : '',
+            trackingUrlPattern: trackingUrlPattern || '',
+            enabled: Boolean(enabled),
+            notes: notes || '',
+          },
         },
       },
       { upsert: true, new: true, setDefaultsOnInsert: true }
     );
 
-    return NextResponse.json({ couriers: settings.couriers });
+    return NextResponse.json({ couriers: sanitizeCouriers(settings.couriers ?? []) });
   } catch (error: unknown) {
     return NextResponse.json({ error: error instanceof Error ? (error as Error).message : String(error) }, { status: 500 });
   }
@@ -83,9 +117,15 @@ export async function PUT(req: Request) {
 
     const update: Record<string, string | boolean> = {};
     if (name !== undefined)                update['couriers.$.name']                = name;
-    if (apiKey !== undefined)              update['couriers.$.apiKey']              = apiKey;
-    if (apiSecret !== undefined)           update['couriers.$.apiSecret']           = apiSecret;
-    if (webhookSecret !== undefined)       update['couriers.$.webhookSecret']       = webhookSecret;
+    if (apiKey !== undefined && !isMaskedValue(apiKey)) {
+      update['couriers.$.apiKey'] = apiKey ? encryptApiKey(String(apiKey).trim()) : '';
+    }
+    if (apiSecret !== undefined && !isMaskedValue(apiSecret)) {
+      update['couriers.$.apiSecret'] = apiSecret ? encryptApiKey(String(apiSecret).trim()) : '';
+    }
+    if (webhookSecret !== undefined && !isMaskedValue(webhookSecret)) {
+      update['couriers.$.webhookSecret'] = webhookSecret ? encryptApiKey(String(webhookSecret).trim()) : '';
+    }
     if (trackingUrlPattern !== undefined)  update['couriers.$.trackingUrlPattern']  = trackingUrlPattern;
     if (enabled !== undefined)             update['couriers.$.enabled']             = Boolean(enabled);
     if (notes !== undefined)               update['couriers.$.notes']               = notes;
@@ -100,7 +140,7 @@ export async function PUT(req: Request) {
       return NextResponse.json({ error: 'Courier not found' }, { status: 404 });
     }
 
-    return NextResponse.json({ couriers: settings.couriers });
+    return NextResponse.json({ couriers: sanitizeCouriers(settings.couriers ?? []) });
   } catch (error: unknown) {
     return NextResponse.json({ error: error instanceof Error ? (error as Error).message : String(error) }, { status: 500 });
   }
@@ -129,7 +169,7 @@ export async function DELETE(req: Request) {
       { new: true }
     );
 
-    return NextResponse.json({ couriers: settings?.couriers ?? [] });
+    return NextResponse.json({ couriers: sanitizeCouriers(settings?.couriers ?? []) });
   } catch (error: unknown) {
     return NextResponse.json({ error: error instanceof Error ? (error as Error).message : String(error) }, { status: 500 });
   }

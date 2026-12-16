@@ -32,7 +32,7 @@ export async function GET(req: Request) {
     // or OrderSchema.index({ fulfillmentStatus: 1, createdAt: -1 })
     const [orders, total] = await Promise.all([
       Order.find(filter)
-        .select('orderNumber invoiceNumber customerName customerEmail shippingAddress totalAmount fulfillmentStatus paymentStatus source createdAt')
+        .select('orderNumber invoiceNumber customerName customerEmail shippingAddress totalAmount fulfillmentStatus paymentStatus paymentMethod notes items courier courierStatus source createdAt')
         .sort({ createdAt: -1 })
         .skip(skip)
         .limit(limit)

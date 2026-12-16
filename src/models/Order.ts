@@ -72,10 +72,33 @@ const OrderSchema = new mongoose.Schema(
       code: { type: String }, // e.g. "steadfast", "pathao"
       trackingId: { type: String }, // Consignment ID / Tracking Code
       trackingUrl: { type: String }, // Direct link to courier live tracking page
+      consignmentId: { type: String, index: true, sparse: true }, // Provider consignment ID (e.g. Steadfast consignment_id)
+      trackingCode: { type: String }, // Provider tracking code (e.g. Steadfast tracking_code)
+      codAmount: { type: Number }, // COD amount sent to courier
+      bookingStatus: {
+        type: String,
+        enum: ['not_booked', 'pending', 'booked', 'failed'],
+        default: 'not_booked',
+      },
+      bookedAt: { type: Date },
+      lastTrackingUpdate: { type: Date },
+      apiResponseRef: { type: mongoose.Schema.Types.Mixed }, // Sanitized API response reference
+      lastError: { type: String },
     },
     courierStatus: {
       type: String,
-      enum: ['pending', 'picked_up', 'in_transit', 'out_for_delivery', 'delivered', 'returned', 'failed'],
+      enum: [
+        'pending',
+        'in_review',
+        'picked_up',
+        'in_transit',
+        'out_for_delivery',
+        'delivered',
+        'partial_delivered',
+        'cancelled',
+        'returned',
+        'failed',
+      ],
       default: 'pending',
     },
     estimatedDeliveryDate: {
