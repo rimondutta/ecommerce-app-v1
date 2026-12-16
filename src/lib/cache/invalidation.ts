@@ -219,9 +219,15 @@ export async function invalidateHomepage(): Promise<void> {
 
 export async function invalidateSettings(): Promise<void> {
   try {
-    await deleteCached(KEYS.settings(), KEYS.shipping(), KEYS.pixel());
+    const { invalidateCache } = await import('@/lib/cache');
+    await Promise.all([
+      deleteCached(KEYS.settings(), KEYS.shipping(), KEYS.pixel()),
+      invalidateCache('checkout:settings:v1'),
+    ]);
     const { revalidatePath } = await import('next/cache');
     revalidatePath('/api/settings/shipping');
+    revalidatePath('/api/settings/payments');
+    revalidatePath('/checkout');
   } catch (err) {
     cacheLog('ERROR', '[invalidateSettings]', undefined, err);
     console.error('[cache] invalidateSettings failed:', err);

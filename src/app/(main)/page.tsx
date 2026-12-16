@@ -52,9 +52,8 @@ export default async function Home() {
   let freeDeliveryProducts: HomeProduct[] = [];
 
   try {
-    await connectToDatabase();
-
-    // Fetch homepage products and categories server-side in parallel
+    // Fetch homepage products and categories server-side in parallel.
+    // connectToDatabase() runs ONLY on cache miss so L1/Redis hits incur 0ms DB overhead.
     const { withCache } = await import('@/lib/cache');
 
     const [
@@ -66,6 +65,7 @@ export default async function Home() {
       dbDiscounts,
       dbFreeDelivery,
     ] = await withCache('home:isr:data', 60, async () => {
+      await connectToDatabase();
       return await Promise.all([
         Product.find({ isPublished: true })
           .select('title price compareAtPrice slug images category badge colors sizes inventory rating reviewCount hasVariations variants')

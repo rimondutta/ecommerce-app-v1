@@ -42,10 +42,24 @@ export default function FacebookPixel() {
       initialPathnameRef.current = window.location.pathname;
     }
 
-    fetch("/api/settings/pixel")
-      .then((r) => r.json())
-      .then((data: PixelConfig) => setConfig(data))
-      .catch(() => { });
+    const loadPixel = () => {
+      fetch("/api/settings/pixel")
+        .then((r) => r.json())
+        .then((data: PixelConfig) => setConfig(data))
+        .catch(() => { });
+    };
+
+    if (typeof window !== "undefined" && "requestIdleCallback" in window) {
+      const id = (
+        window as unknown as {
+          requestIdleCallback: (cb: () => void, opt?: { timeout: number }) => number;
+        }
+      ).requestIdleCallback(loadPixel, { timeout: 2500 });
+      return () =>
+        (window as unknown as { cancelIdleCallback: (id: number) => void }).cancelIdleCallback(id);
+    }
+    const timer = setTimeout(loadPixel, 1200);
+    return () => clearTimeout(timer);
   }, []);
 
   useEffect(() => {

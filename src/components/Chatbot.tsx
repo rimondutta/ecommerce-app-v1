@@ -37,11 +37,6 @@ const BotIcon = ({
   />
 );
 
-interface ChatToolInvocation {
-  toolCallId: string;
-  args: { query?: string };
-}
-
 interface ChatbotConfig {
   botName: string;
   welcomeMessage: string;
@@ -225,7 +220,7 @@ export default function Chatbot() {
               className="relative w-16 h-16 rounded-full focus:outline-none transition-transform cursor-pointer flex items-center justify-center drop-shadow-[0_10px_20px_rgba(0,0,0,0.25)]"
               aria-label="Open AI Chat"
             >
-              <BotIcon className="w-16 h-16 object-contain" priority />
+              <BotIcon className="w-16 h-16 object-contain" />
 
               {/* Online indicator dot */}
               <span className="absolute top-1 right-1 flex h-3 w-3">
@@ -410,7 +405,7 @@ export default function Chatbot() {
                       const toolName = pAny.toolName || pAny.type.replace(/^tool-/, '');
                       const query = pAny.input?.query || pAny.args?.query || '';
                       toolInvocations.push({
-                        toolCallId: pAny.toolCallId || pAny.id || Math.random().toString(),
+                        toolCallId: pAny.toolCallId || pAny.id || `${m.id}-${toolInvocations.length}`,
                         toolName,
                         query,
                       });

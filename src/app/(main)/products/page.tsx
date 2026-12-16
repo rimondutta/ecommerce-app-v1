@@ -40,6 +40,7 @@ interface ShopPageProps {
 async function getFilterMetadata() {
   const { withCache } = await import("@/lib/cache");
   return await withCache("catalog:filter_metadata:v1", 3600, async () => {
+    await connectToDatabase();
     const [cats, vTypes, vVals, ages, catCounts, usedVarValues, varProducts] = await Promise.all([
       Category.find({ isActive: { $ne: false } }).select("name slug").sort({ name: 1 }).lean(),
       VariationType.find({}).select("name slug displayType").sort({ name: 1 }).lean(),
@@ -309,12 +310,9 @@ export default async function ShopPage({ searchParams }: ShopPageProps) {
   const limit = Math.min(36, Math.max(1, parseInt(params.limit || "24") || 24));
   const skip = (page - 1) * limit;
 
-  await connectToDatabase();
-  const { withCache } = await import("@/lib/cache");
-
   const tagParam = params.tag || (params.offer === "special" ? "specialoffer" : undefined);
 
-  // 1. Fetch metadata in parallel with 0ms in-memory cached lookup
+  // 1. Fetch metadata in parallel with 0ms in-memory cached lookup (DB called only on cache miss)
   const metadata = await getFilterMetadata();
 
   // 2. Build MongoDB filter using fast in-memory lookups instead of sequential DB queries
@@ -411,16 +409,21 @@ export default async function ShopPage({ searchParams }: ShopPageProps) {
     }
   }
 
-  // 3. Fast Paginated Product Query with Redis & Memory caching
+  // 3. Fast Paginated Product Query with Redis & Memory caching (DB called only on cache miss)
+  const { withCache } = await import("@/lib/cache");
   const catalogCacheKey = `catalog:p${page}:l${limit}:${params.category || "all"}:${params.age || "all"}:${params.variant || "none"}:${tagParam || "none"}:${params.minPrice || "0"}:${params.maxPrice || "inf"}:${params.rating || "all"}:${params.search || "none"}`;
+
+  const categoryById = new Map(
+    metadata.categories.map((c) => [String(c._id), { _id: c._id, name: c.name, slug: c.slug }])
+  );
 
   const { products, totalCount } = await withCache(
     catalogCacheKey,
     180,
     async () => {
+      await connectToDatabase();
       const [dbProducts, total] = await Promise.all([
         Product.find(filter)
-          .populate("category", "name slug")
           .select(
             "title price compareAtPrice slug images category badge ageRange createdAt rating reviewCount hasVariations inventory variants.stock variants.isActive variants.sku variants.combinationLabel variants.combination.variationValue tags isFreeShipping"
           )
@@ -431,8 +434,13 @@ export default async function ShopPage({ searchParams }: ShopPageProps) {
         Product.countDocuments(filter),
       ]);
 
+      const enrichedProducts = (dbProducts as Array<Record<string, unknown>>).map((p) => ({
+        ...p,
+        category: categoryById.get(String(p.category ?? "")) || p.category,
+      }));
+
       return {
-        products: dbProducts,
+        products: enrichedProducts,
         totalCount: total,
       };
     }
