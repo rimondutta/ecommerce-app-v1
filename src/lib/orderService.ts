@@ -52,23 +52,6 @@ export interface CreateOrderResult {
 export async function restoreOrderInventory(orderId: string): Promise<boolean> {
   try {
     await connectToDatabase();
-
-  // ── 0. Enforce Admin-Configured Payment Method Availability ──
-  const settingsDoc = (await Settings.findOne({ key: 'global' }).lean()) as {
-    paymentMethods?: Record<string, { enabled?: boolean }>;
-  } | null;
-  const pmSettings = settingsDoc?.paymentMethods;
-  const defaultEnabled: Record<string, boolean> = {
-    cod: true,
-    bkash: false,
-    card: true,
-  };
-  const isMethodEnabled =
-    pmSettings?.[paymentMethod]?.enabled ?? defaultEnabled[paymentMethod] ?? false;
-
-  if (!isMethodEnabled) {
-    throw new Error('Selected payment method is currently unavailable.');
-  }
     const order = await Order.findById(orderId);
     if (!order || order.inventoryRestored) {
       return false;
