@@ -290,8 +290,8 @@ export default function CheckoutPage() {
   if (items.length === 0) {
     return (
       <div className="min-h-screen flex flex-col items-center justify-center gap-8 px-8 text-center bg-white">
-        <div className="w-24 h-24 rounded-2xl flex items-center justify-center bg-amber-50 border border-amber-200">
-          <ShoppingBag size={40} className="text-amber-400" strokeWidth={1.5} />
+        <div className="w-24 h-24 rounded-2xl flex items-center justify-center bg-[#6B32E4]/10 border border-[#6B32E4]/25">
+          <ShoppingBag size={40} className="text-[#6B32E4]" strokeWidth={1.5} />
         </div>
         <div className="space-y-2">
           <h1 className="text-3xl font-bold text-black">Your cart is empty</h1>
@@ -301,8 +301,7 @@ export default function CheckoutPage() {
         </div>
         <Link
           href="/products"
-          className="inline-flex items-center gap-2 px-7 py-3.5 rounded-xl font-semibold text-sm text-black transition-all duration-200 hover:scale-[1.02] active:scale-[0.98]"
-          style={{ background: "linear-gradient(135deg, #DDBEFD 0%, #DDBEFD 100%)" }}
+          className="inline-flex items-center gap-2 px-7 py-3.5 rounded-xl font-semibold text-sm text-white bg-[#6B32E4] hover:bg-[#5924C7] shadow-[0_4px_14px_rgba(107,50,228,0.35)] transition-all duration-200 hover:scale-[1.02] active:scale-[0.98]"
         >
           <Sparkles size={16} />
           Shop Now
@@ -340,7 +339,7 @@ export default function CheckoutPage() {
                   className={cn(
                     "flex items-center gap-2.5 px-4 py-2.5 rounded-xl text-sm font-semibold transition-all duration-300 flex-1 justify-center",
                     isActive
-                      ? "bg-[#FFC93C] text-black shadow-[0_4px_14px_rgba(255,201,60,0.35)]"
+                      ? "bg-[#6B32E4] text-white shadow-[0_4px_14px_rgba(107,50,228,0.35)]"
                       : isCompleted
                         ? "bg-green-100 text-green-700 border border-green-200"
                         : "bg-white text-gray-400 border border-gray-200"
@@ -381,8 +380,8 @@ export default function CheckoutPage() {
                   className="rounded-2xl border border-gray-200 bg-white shadow-sm p-7 md:p-9 space-y-6"
                 >
                   <div className="flex items-center gap-3 mb-2">
-                    <div className="w-9 h-9 rounded-xl bg-amber-50 border border-amber-200 flex items-center justify-center">
-                      <Package size={18} className="text-amber-500" strokeWidth={1.8} />
+                    <div className="w-9 h-9 rounded-xl bg-[#6B32E4]/10 border border-[#6B32E4]/25 flex items-center justify-center">
+                      <Package size={18} className="text-[#6B32E4]" strokeWidth={1.8} />
                     </div>
                     <h2 className="text-xl font-bold text-black">
                       Shipping Details
@@ -413,13 +412,22 @@ export default function CheckoutPage() {
                     placeholder="আপনার সম্পূর্ণ ঠিকানা"
                     required
                   />
-                  <CheckoutField
-                    label="জেলা:"
-                    value={form.city}
-                    onChange={(v) => updateField("city", v)}
-                    placeholder="জেলা"
-                    required
-                  />
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <CheckoutField
+                      label="জেলা:"
+                      value={form.city}
+                      onChange={(v) => updateField("city", v)}
+                      placeholder="জেলা"
+                      required
+                    />
+                    <CheckoutField
+                      label="ইমেইল (ঐচ্ছিক):"
+                      type="email"
+                      value={form.email}
+                      onChange={(v) => updateField("email", v)}
+                      placeholder="example@email.com (Optional)"
+                    />
+                  </div>
 
                   {/* ── Shipping Zone ── */}
                   {/* Hide the picker entirely when free shipping applies to ALL zones */}
@@ -446,9 +454,9 @@ export default function CheckoutPage() {
                     // Normal zone picker
                     <div className="space-y-3">
                       <div className="flex items-center gap-2">
-                        <Truck size={15} className="text-amber-500" />
+                        <Truck size={15} className="text-[#6B32E4]" />
                         <p className="text-xs font-bold text-gray-500 uppercase tracking-widest">
-                          Delivery Area <span className="text-amber-500">*</span>
+                          Delivery Area <span className="text-[#6B32E4]">*</span>
                         </p>
                       </div>
                       <div className="grid grid-cols-2 gap-3">
@@ -470,7 +478,7 @@ export default function CheckoutPage() {
                               className={cn(
                                 "flex flex-col items-center gap-2 px-4 py-4 rounded-xl border-2 text-center transition-all duration-200",
                                 isSelected
-                                  ? "border-amber-400 bg-amber-50 shadow-sm"
+                                  ? "border-[#6B32E4] bg-[#6B32E4]/5 shadow-sm"
                                   : "border-gray-200 bg-white hover:border-gray-300 hover:bg-gray-50"
                               )}
                             >
@@ -482,7 +490,7 @@ export default function CheckoutPage() {
                                   Free
                                 </span>
                               ) : (
-                                <span className={cn("text-sm font-bold", isSelected ? "text-amber-600" : "text-gray-500")}>
+                                <span className={cn("text-sm font-bold", isSelected ? "text-[#6B32E4]" : "text-gray-500")}>
                                   ৳{zone.charge}
                                 </span>
                               )}
@@ -504,8 +512,8 @@ export default function CheckoutPage() {
                   className="rounded-2xl border border-gray-200 bg-white shadow-sm p-7 md:p-9 space-y-6"
                 >
                   <div className="flex items-center gap-3 mb-2">
-                    <div className="w-9 h-9 rounded-xl bg-teal-50 border border-teal-200 flex items-center justify-center">
-                      <CreditCard size={18} className="text-teal-500" strokeWidth={1.8} />
+                    <div className="w-9 h-9 rounded-xl bg-[#6B32E4]/10 border border-[#6B32E4]/25 flex items-center justify-center">
+                      <CreditCard size={18} className="text-[#6B32E4]" strokeWidth={1.8} />
                     </div>
                     <h2 className="text-xl font-bold text-black">
                       Payment Method
@@ -530,7 +538,7 @@ export default function CheckoutPage() {
                             className={cn(
                               "w-full flex items-center gap-4 px-5 py-4 rounded-xl border text-left transition-all duration-200",
                               isSelected
-                                ? "border-amber-400 bg-amber-50 shadow-sm"
+                                ? "border-[#6B32E4] bg-[#6B32E4]/5 shadow-sm"
                                 : "border-gray-200 bg-white hover:border-gray-300 hover:bg-gray-50"
                             )}
                           >
@@ -547,7 +555,7 @@ export default function CheckoutPage() {
                               className={cn(
                                 "w-5 h-5 rounded-full border-2 flex items-center justify-center shrink-0 transition-all",
                                 isSelected
-                                  ? "border-amber-500 bg-amber-500"
+                                  ? "border-[#6B32E4] bg-[#6B32E4]"
                                   : "border-gray-300"
                               )}
                             >
@@ -569,7 +577,7 @@ export default function CheckoutPage() {
                       value={form.notes}
                       onChange={(e) => updateField("notes", e.target.value)}
                       placeholder="Any special instructions for delivery…"
-                      className="w-full bg-gray-50 border border-gray-200 rounded-xl px-4 py-3.5 text-sm text-black placeholder:text-gray-400 outline-none focus:border-amber-400 focus:ring-2 focus:ring-amber-100 transition-all resize-none"
+                      className="w-full bg-gray-50 border border-gray-200 rounded-xl px-4 py-3.5 text-sm text-black placeholder:text-gray-400 outline-none focus:border-[#6B32E4] focus:ring-2 focus:ring-[#6B32E4]/20 transition-all resize-none"
                     />
                   </div>
                 </m.div>
@@ -586,8 +594,8 @@ export default function CheckoutPage() {
                   {/* Review summary */}
                   <div className="rounded-2xl border border-gray-200 bg-white shadow-sm p-7 space-y-5">
                     <div className="flex items-center gap-3">
-                      <div className="w-9 h-9 rounded-xl bg-purple-50 border border-purple-200 flex items-center justify-center">
-                        <CheckCircle2 size={18} className="text-purple-500" strokeWidth={1.8} />
+                      <div className="w-9 h-9 rounded-xl bg-[#6B32E4]/10 border border-[#6B32E4]/25 flex items-center justify-center">
+                        <CheckCircle2 size={18} className="text-[#6B32E4]" strokeWidth={1.8} />
                       </div>
                       <h2 className="text-xl font-bold text-black">
                         Review Order
@@ -598,6 +606,7 @@ export default function CheckoutPage() {
                       {[
                         ["আপনার নাম:", form.name],
                         ["মোবাইল নাম্বার", form.phone],
+                        ...(form.email.trim() ? [["ইমেইল", form.email.trim()]] : []),
                         ["পেমেন্ট", paymentMethodsConfig[form.paymentMethod as "cod" | "bkash" | "card"]?.label || form.paymentMethod],
                         ["ডেলিভারি", form.shippingZone === "outside_dhaka" ? (shippingConfig.outsideLabel || "চট্টগ্রামের বাইরে") : (shippingConfig.insideLabel || "চট্টগ্রামের ভিতরে")],
                         ["ঠিকানা:", `${form.address}, ${form.city}`],
@@ -672,12 +681,11 @@ export default function CheckoutPage() {
                   onClick={() => canProceed() && setStep(step + 1)}
                   disabled={!canProceed()}
                   className={cn(
-                    "flex items-center gap-2 px-7 py-3.5 rounded-xl text-sm font-semibold text-black transition-all duration-200",
+                    "flex items-center gap-2 px-7 py-3.5 rounded-xl text-sm font-semibold text-white bg-[#6B32E4] hover:bg-[#5924C7] transition-all duration-200",
                     canProceed()
-                      ? "hover:scale-[1.02] active:scale-[0.98] shadow-[0_4px_14px_rgba(255,201,60,0.35)]"
+                      ? "hover:scale-[1.02] active:scale-[0.98] shadow-[0_4px_14px_rgba(107,50,228,0.35)]"
                       : "opacity-40 cursor-not-allowed"
                   )}
-                  style={{ background: "linear-gradient(135deg, #FFC93C 0%, #F5A623 100%)" }}
                 >
                   Continue
                   <ChevronRight size={16} />
@@ -686,8 +694,7 @@ export default function CheckoutPage() {
                 <button
                   onClick={handleSubmit}
                   disabled={isSubmitting}
-                  className="flex items-center gap-2 px-8 py-3.5 rounded-xl text-sm font-bold text-black transition-all duration-200 hover:scale-[1.02] active:scale-[0.98] shadow-[0_4px_18px_rgba(255,201,60,0.4)] disabled:opacity-70 disabled:cursor-not-allowed"
-                  style={{ background: "linear-gradient(135deg, #FFC93C 0%, #F5A623 100%)" }}
+                  className="flex items-center gap-2 px-8 py-3.5 rounded-xl text-sm font-bold text-white bg-[#6B32E4] hover:bg-[#5924C7] transition-all duration-200 hover:scale-[1.02] active:scale-[0.98] shadow-[0_4px_18px_rgba(107,50,228,0.4)] disabled:opacity-70 disabled:cursor-not-allowed"
                 >
                   {isSubmitting ? (
                     <>
@@ -768,8 +775,8 @@ export default function CheckoutPage() {
 
               {/* Free Shipping Progress Banner */}
               {freeShippingAvailableForZone && !qualifiesForFreeShipping && shippingConfig.freeShippingMinOrder > 0 && (
-                <div className="bg-amber-50 border border-amber-200 rounded-xl px-4 py-3">
-                  <p className="text-xs text-amber-700 font-medium">
+                <div className="bg-[#6B32E4]/10 border border-[#6B32E4]/25 rounded-xl px-4 py-3">
+                  <p className="text-xs text-[#6B32E4] font-medium">
                     🎁 Add <span className="font-bold">৳{Math.round(amountToFreeShipping).toLocaleString()}</span> more to get{" "}
                     <span className="font-bold">FREE shipping!</span>
                   </p>
@@ -834,14 +841,14 @@ export default function CheckoutPage() {
                             }
                           }}
                           placeholder="Coupon code (e.g. SAVE10)"
-                          className="w-full pl-8 pr-3 py-2 text-xs font-mono font-semibold uppercase bg-gray-50 border border-gray-200 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-amber-400 tracking-wider"
+                          className="w-full pl-8 pr-3 py-2 text-xs font-mono font-semibold uppercase bg-gray-50 border border-gray-200 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#6B32E4]/30 focus:border-[#6B32E4] tracking-wider"
                         />
                       </div>
                       <button
                         type="button"
                         onClick={handleApplyCoupon}
                         disabled={couponLoading || !couponInput.trim()}
-                        className="px-3.5 py-2 text-xs font-semibold rounded-xl bg-gray-900 hover:bg-black text-white disabled:opacity-40 disabled:cursor-not-allowed transition-all cursor-pointer shrink-0"
+                        className="px-3.5 py-2 text-xs font-semibold rounded-xl bg-[#6B32E4] hover:bg-[#5924C7] text-white disabled:opacity-40 disabled:cursor-not-allowed transition-all cursor-pointer shrink-0"
                       >
                         {couponLoading ? (
                           <span className="flex items-center gap-1">
@@ -910,7 +917,7 @@ export default function CheckoutPage() {
                     className="text-2xl font-bold"
                     style={{
                       backgroundImage:
-                        "linear-gradient(135deg, #F59E0B 0%, #D97706 100%)",
+                        "linear-gradient(135deg, #6B32E4 0%, #8E5BF5 100%)",
                       WebkitBackgroundClip: "text",
                       WebkitTextFillColor: "transparent",
                     }}
@@ -946,7 +953,7 @@ function CheckoutField({
     <div className="space-y-1.5">
       <label className="block text-[11px] font-bold text-gray-500 uppercase tracking-widest">
         {label}
-        {required && <span className="text-amber-500 ml-0.5">*</span>}
+        {required && <span className="text-[#6B32E4] ml-0.5">*</span>}
       </label>
       <input
         type={type}
@@ -954,7 +961,7 @@ function CheckoutField({
         onChange={(e) => onChange(e.target.value)}
         placeholder={placeholder}
         required={required}
-        className="w-full bg-gray-50 border border-gray-200 rounded-xl px-4 py-3 text-sm text-black placeholder:text-gray-400 outline-none focus:border-amber-400 focus:ring-2 focus:ring-amber-100 transition-all"
+        className="w-full bg-gray-50 border border-gray-200 rounded-xl px-4 py-3 text-sm text-black placeholder:text-gray-400 outline-none focus:border-[#6B32E4] focus:ring-2 focus:ring-[#6B32E4]/20 transition-all"
       />
     </div>
   );
