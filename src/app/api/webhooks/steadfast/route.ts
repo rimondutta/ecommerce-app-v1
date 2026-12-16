@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import connectToDatabase from '@/lib/db';
 import Order from '@/models/Order';
-import { resolveSteadfastConfig, verifySteadfastWebhook } from '@/lib/steadfast';
+import { computeSteadfastEstimatedDelivery, resolveSteadfastConfig, verifySteadfastWebhook } from '@/lib/steadfast';
 import { mapSteadfastStatus } from '@/lib/courier';
 import { checkRateLimit, createRateLimitResponse } from '@/lib/ratelimit';
 import { logger } from '@/lib/logger';
@@ -94,6 +94,13 @@ export async function POST(req: Request) {
     order.courierStatus = mapped.courierStatus;
     if (mapped.fulfillmentStatus && order.fulfillmentStatus !== 'delivered') {
       order.fulfillmentStatus = mapped.fulfillmentStatus;
+    }
+
+    if (!order.estimatedDeliveryDate) {
+      order.estimatedDeliveryDate = computeSteadfastEstimatedDelivery(
+        order,
+        order.courier?.bookedAt || order.createdAt
+      );
     }
 
     const existingCourier =

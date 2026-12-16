@@ -47,6 +47,8 @@ const {
   bookOrdersInBulk,
   verifySteadfastWebhook,
   normalizeBdPhone,
+  computeSteadfastEstimatedDelivery,
+  syncOrderWithSteadfast,
 } = steadfastMod;
 
 const { mapSteadfastStatus } = courierMod;
@@ -372,6 +374,52 @@ test('Steadfast: Webhook Bearer + X-Signature verification & status synchronizat
       { courier: 'cancelled', fulfillment: 'cancelled' }
     );
     assert.equal(mapSteadfastStatus('returned').courierStatus, 'returned');
+  });
+});
+
+test('Steadfast: Automatic estimated delivery date & live status sync', async (t) => {
+  await t.test('computes +2 days for Dhaka and +4 days outside Dhaka', () => {
+    const base = new Date('2026-12-16T10:00:00Z');
+    const dhakaOrder = makeOrder({ shippingZone: 'inside_dhaka' });
+    const outsideOrder = makeOrder({
+      shippingZone: 'outside_dhaka',
+      shippingAddress: { name: 'B', phone: '01712345678', addressLine1: 'Chittagong', city: 'Chittagong' },
+    });
+
+    assert.equal(
+      computeSteadfastEstimatedDelivery(dhakaOrder, base).toISOString().slice(0, 10),
+      '2026-12-18'
+    );
+    assert.equal(
+      computeSteadfastEstimatedDelivery(outsideOrder, base).toISOString().slice(0, 10),
+      '2026-12-20'
+    );
+  });
+
+  await t.test('syncOrderWithSteadfast updates status and backfills estimatedDeliveryDate', async () => {
+    const order = makeOrder({
+      shippingZone: 'inside_dhaka',
+      courier: {
+        name: 'Steadfast',
+        code: 'steadfast',
+        consignmentId: '1424107',
+        bookingStatus: 'booked',
+        bookedAt: '2026-12-16T00:00:00.000Z',
+      },
+    });
+
+    const mockFetch = async () =>
+      new Response(JSON.stringify({ status: 200, delivery_status: 'delivered' }), { status: 200 });
+
+    const res = await syncOrderWithSteadfast(order, {
+      config: MOCK_CONFIG,
+      fetchImpl: mockFetch,
+    });
+
+    assert.equal(res.ok, true);
+    assert.equal(order.courierStatus, 'delivered');
+    assert.equal(order.fulfillmentStatus, 'delivered');
+    assert.equal(new Date(order.estimatedDeliveryDate).toISOString().slice(0, 10), '2026-12-18');
   });
 });
 

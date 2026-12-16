@@ -33,6 +33,9 @@ export interface SteadfastConsignmentResponse {
   cod_amount: number;
   status: string;
   note?: string | null;
+  created_at?: string;
+  updated_at?: string;
+  estimated_delivery_date?: string;
 }
 
 export interface SteadfastApiResponse {
@@ -51,6 +54,9 @@ export interface OrderLike {
   totalAmount?: number;
   paymentMethod?: string;
   paymentStatus?: string;
+  shippingZone?: string;
+  estimatedDeliveryDate?: Date | string;
+  createdAt?: Date | string;
   notes?: string;
   items?: Array<{ title?: string; quantity?: number }>;
   shippingAddress?: {
@@ -307,6 +313,33 @@ async function steadfastFetch(
   }
 }
 
+export function computeSteadfastEstimatedDelivery(
+  order: Pick<OrderLike, 'shippingZone' | 'shippingAddress' | 'courier' | 'createdAt'>,
+  referenceDate?: Date | string | null,
+  explicitApiDate?: string | null
+): Date {
+  if (explicitApiDate) {
+    const parsed = new Date(explicitApiDate);
+    if (!Number.isNaN(parsed.getTime())) return parsed;
+  }
+
+  const base = referenceDate
+    ? new Date(referenceDate)
+    : order.courier?.bookedAt
+    ? new Date(order.courier.bookedAt)
+    : new Date();
+
+  const validBase = Number.isNaN(base.getTime()) ? new Date() : base;
+  const isInsideDhaka =
+    order.shippingZone === 'inside_dhaka' ||
+    Boolean(order.shippingAddress?.city && /dhaka/i.test(order.shippingAddress.city));
+
+  const transitDays = isInsideDhaka ? 2 : 4;
+  const estimated = new Date(validBase);
+  estimated.setDate(estimated.getDate() + transitDays);
+  return estimated;
+}
+
 export async function getSteadfastStatusByInvoice(
   invoice: string,
   config: SteadfastConfig = getSteadfastConfig(),
@@ -318,6 +351,101 @@ export async function getSteadfastStatusByInvoice(
     config,
     fetchImpl
   );
+}
+
+export async function getSteadfastStatusByCid(
+  consignmentId: string | number,
+  config: SteadfastConfig = getSteadfastConfig(),
+  fetchImpl: FetchLike = fetch
+) {
+  return steadfastFetch(
+    `/status_by_cid/${encodeURIComponent(String(consignmentId))}`,
+    { method: 'GET' },
+    config,
+    fetchImpl
+  );
+}
+
+export async function syncOrderWithSteadfast(
+  order: OrderLike & {
+    courierStatus?: string;
+    fulfillmentStatus?: string;
+    trackingTimeline?: Array<Record<string, unknown>>;
+    save?: () => Promise<unknown>;
+  },
+  deps?: { config?: SteadfastConfig; fetchImpl?: FetchLike }
+): Promise<{
+  ok: boolean;
+  courierStatus?: string;
+  estimatedDeliveryDate?: Date;
+  error?: string;
+}> {
+  const cid = order.courier?.consignmentId || order.courier?.trackingId;
+  const invoice = buildOrderInvoiceRef(order);
+  const config = deps?.config || getSteadfastConfig();
+  const fetchImpl = deps?.fetchImpl || fetch;
+
+  const res = cid
+    ? await getSteadfastStatusByCid(cid, config, fetchImpl)
+    : await getSteadfastStatusByInvoice(invoice, config, fetchImpl);
+
+  if (!res.ok || !res.data) {
+    return { ok: false, error: res.error || 'Failed to fetch status from Steadfast.' };
+  }
+
+  const rawStatus = res.data.delivery_status || res.data.consignment?.status;
+  if (!rawStatus) {
+    return { ok: false, error: 'Steadfast did not return a delivery status.' };
+  }
+
+  const mapped = mapSteadfastStatus(rawStatus);
+  const lastEntry = order.trackingTimeline?.[order.trackingTimeline.length - 1];
+  const isDuplicateEvent =
+    order.courierStatus === mapped.courierStatus &&
+    lastEntry?.status === mapped.courierStatus;
+
+  order.courierStatus = mapped.courierStatus;
+  if (mapped.fulfillmentStatus && order.fulfillmentStatus !== 'delivered') {
+    order.fulfillmentStatus = mapped.fulfillmentStatus;
+  }
+
+  if (!order.estimatedDeliveryDate) {
+    order.estimatedDeliveryDate = computeSteadfastEstimatedDelivery(
+      order,
+      order.courier?.bookedAt || order.createdAt,
+      res.data.consignment?.estimated_delivery_date
+    );
+  }
+
+  order.courier = {
+    ...(order.courier || {}),
+    name: order.courier?.name || 'Steadfast',
+    code: 'steadfast',
+    lastTrackingUpdate: new Date(),
+  };
+
+  if (!isDuplicateEvent) {
+    order.trackingTimeline = [
+      ...(order.trackingTimeline || []),
+      {
+        status: mapped.courierStatus,
+        title: mapped.title,
+        description: mapped.description,
+        timestamp: new Date(),
+      },
+    ];
+  }
+
+  if (order.save) await order.save();
+
+  return {
+    ok: true,
+    courierStatus: order.courierStatus,
+    estimatedDeliveryDate:
+      order.estimatedDeliveryDate instanceof Date
+        ? order.estimatedDeliveryDate
+        : new Date(order.estimatedDeliveryDate),
+  };
 }
 
 export async function testSteadfastConnection(
@@ -454,6 +582,13 @@ export async function bookOrderWithSteadfast(
       if (mapped.fulfillmentStatus && order.fulfillmentStatus === 'unfulfilled') {
         order.fulfillmentStatus = mapped.fulfillmentStatus;
       }
+      if (!order.estimatedDeliveryDate) {
+        order.estimatedDeliveryDate = computeSteadfastEstimatedDelivery(
+          order,
+          c.created_at || order.courier.bookedAt,
+          c.estimated_delivery_date
+        );
+      }
       if (order.save) await order.save();
 
       return {
@@ -518,6 +653,13 @@ export async function bookOrderWithSteadfast(
   order.courierStatus = mapped.courierStatus;
   if (mapped.fulfillmentStatus && (!order.fulfillmentStatus || order.fulfillmentStatus === 'unfulfilled')) {
     order.fulfillmentStatus = mapped.fulfillmentStatus;
+  }
+  if (!order.estimatedDeliveryDate) {
+    order.estimatedDeliveryDate = computeSteadfastEstimatedDelivery(
+      order,
+      consignment.created_at || order.courier.bookedAt,
+      consignment.estimated_delivery_date
+    );
   }
   order.trackingTimeline = [
     ...(order.trackingTimeline || []),

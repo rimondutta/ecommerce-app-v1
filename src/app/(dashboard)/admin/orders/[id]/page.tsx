@@ -39,6 +39,7 @@ interface OrderDetail {
   customerName?: string;
   customerEmail?: string;
   phone?: string;
+  shippingZone?: string;
   shippingAddress?: {
     name?: string;
     phone?: string;
@@ -55,6 +56,7 @@ interface OrderDetail {
     trackingUrl?: string;
     consignmentId?: string;
     bookingStatus?: string;
+    bookedAt?: string;
   };
   courierStatus?: string;
   estimatedDeliveryDate?: string;
@@ -79,7 +81,23 @@ export default function AdminOrderDetailsPage() {
   })
   const [savingCourier, setSavingCourier] = useState(false)
   const [bookingSteadfast, setBookingSteadfast] = useState(false)
+  const [syncingSteadfast, setSyncingSteadfast] = useState(false)
   const [steadfastNotice, setSteadfastNotice] = useState<{ type: 'success' | 'error'; text: string } | null>(null)
+
+  const getAutoEstimatedDate = (o: OrderDetail, selectedCourier?: string) => {
+    if (o.estimatedDeliveryDate) {
+      return new Date(o.estimatedDeliveryDate).toISOString().slice(0, 10)
+    }
+    const cName = (selectedCourier ?? o.courier?.name ?? '').toLowerCase()
+    if (!cName.includes('steadfast')) return ''
+    const base = o.courier?.bookedAt ? new Date(o.courier.bookedAt) : new Date(o.createdAt)
+    const isDhaka =
+      o.shippingZone === 'inside_dhaka' ||
+      Boolean(o.shippingAddress?.city && /dhaka/i.test(o.shippingAddress.city))
+    const est = new Date(Number.isNaN(base.getTime()) ? Date.now() : base.getTime())
+    est.setDate(est.getDate() + (isDhaka ? 2 : 4))
+    return est.toISOString().slice(0, 10)
+  }
   const [showSteadfastSettings, setShowSteadfastSettings] = useState(false)
   const [steadfastShipmentForm, setSteadfastShipmentForm] = useState<{ codAmount: string; note: string }>({
     codAmount: '',
@@ -105,9 +123,7 @@ export default function AdminOrderDetailsPage() {
           courierName: data.order.courier?.name || '',
           trackingId: data.order.courier?.trackingId || '',
           courierStatus: data.order.courierStatus || '',
-          estimatedDeliveryDate: data.order.estimatedDeliveryDate
-            ? new Date(data.order.estimatedDeliveryDate).toISOString().slice(0, 10)
-            : '',
+          estimatedDeliveryDate: getAutoEstimatedDate(data.order),
         }))
       }
     } catch (err) {
@@ -136,9 +152,7 @@ export default function AdminOrderDetailsPage() {
               courierName: data.order.courier?.name || '',
               trackingId: data.order.courier?.trackingId || '',
               courierStatus: data.order.courierStatus || '',
-              estimatedDeliveryDate: data.order.estimatedDeliveryDate
-                ? new Date(data.order.estimatedDeliveryDate).toISOString().slice(0, 10)
-                : '',
+              estimatedDeliveryDate: getAutoEstimatedDate(data.order),
             }));
           }
         } catch (err) {
@@ -269,6 +283,34 @@ export default function AdminOrderDetailsPage() {
       setSteadfastNotice({ type: 'error', text: 'Network error contacting Steadfast API.' })
     } finally {
       setBookingSteadfast(false)
+    }
+  }
+
+  const handleSyncSteadfast = async () => {
+    if (!order) return
+    setSyncingSteadfast(true)
+    setSteadfastNotice(null)
+    try {
+      const res = await fetch(`/api/admin/orders/${order._id}/steadfast-sync`, {
+        method: 'POST',
+      })
+      const data = await res.json()
+      if (res.ok && data.ok) {
+        setSteadfastNotice({
+          type: 'success',
+          text: `Synced from Steadfast (${String(data.courierStatus || '').replace(/_/g, ' ')})`,
+        })
+        await fetchOrder()
+      } else {
+        setSteadfastNotice({
+          type: 'error',
+          text: data.error || 'Failed to sync from Steadfast.',
+        })
+      }
+    } catch {
+      setSteadfastNotice({ type: 'error', text: 'Network error syncing from Steadfast.' })
+    } finally {
+      setSyncingSteadfast(false)
     }
   }
 
@@ -494,7 +536,17 @@ export default function AdminOrderDetailsPage() {
                   <Settings size={14} />
                   Steadfast Settings
                 </button>
-                {!(order.courier?.bookingStatus === 'booked' && order.courier?.consignmentId) && (
+                {(order.courier?.bookingStatus === 'booked' && order.courier?.consignmentId) ? (
+                  <button
+                    type="button"
+                    onClick={handleSyncSteadfast}
+                    disabled={syncingSteadfast || updating}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-indigo-700 bg-indigo-50 border border-indigo-200 hover:bg-indigo-100 rounded-md disabled:opacity-50 transition-colors"
+                  >
+                    <RefreshCw size={13} className={syncingSteadfast ? 'animate-spin' : ''} />
+                    {syncingSteadfast ? 'Syncing…' : 'Sync from Steadfast'}
+                  </button>
+                ) : (
                   <button
                     onClick={handleBookSteadfast}
                     disabled={bookingSteadfast || updating}
@@ -672,7 +724,17 @@ export default function AdminOrderDetailsPage() {
                   <select
                     className="w-full bg-gray-50 border border-gray-300 text-gray-900 text-sm rounded-lg p-2.5 focus:ring-indigo-500 focus:border-indigo-500"
                     value={courierForm.courierName}
-                    onChange={e => setCourierForm(p => ({ ...p, courierName: e.target.value }))}
+                    onChange={e => {
+                      const nextName = e.target.value
+                      setCourierForm(p => ({
+                        ...p,
+                        courierName: nextName,
+                        estimatedDeliveryDate:
+                          p.estimatedDeliveryDate || !order
+                            ? p.estimatedDeliveryDate
+                            : getAutoEstimatedDate(order, nextName),
+                      }))
+                    }}
                   >
                     <option value="">Select courier…</option>
                     {configuredCouriers.map(c => (
@@ -730,7 +792,12 @@ export default function AdminOrderDetailsPage() {
 
               {/* Estimated Delivery */}
               <div>
-                <label className="block text-xs font-medium text-gray-600 mb-1 flex items-center gap-1"><Clock size={11}/> Estimated Delivery</label>
+                <label className="block text-xs font-medium text-gray-600 mb-1 flex items-center justify-between gap-1">
+                  <span className="inline-flex items-center gap-1"><Clock size={11}/> Estimated Delivery</span>
+                  {courierForm.courierName.toLowerCase().includes('steadfast') && (
+                    <span className="text-[11px] text-emerald-700 font-medium">Auto from Steadfast</span>
+                  )}
+                </label>
                 <input
                   type="date"
                   value={courierForm.estimatedDeliveryDate}
