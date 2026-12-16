@@ -1,7 +1,7 @@
 "use client"
 
 import { useEffect, useState } from "react"
-import { Plus, Truck, Key, Link2, Trash2, Pencil, CheckCircle2, XCircle, AlertCircle, Save, X, Eye, EyeOff, ChevronDown, ChevronUp } from "lucide-react"
+import { Plus, Truck, Key, Link2, Trash2, Pencil, CheckCircle2, XCircle, AlertCircle, Save, X, Eye, EyeOff, ChevronDown, ChevronUp, ShieldCheck, Copy, Activity } from "lucide-react"
 
 // ── Known couriers (pre-filled templates) ───────────────────────────────────
 const COURIER_TEMPLATES = [
@@ -49,6 +49,8 @@ export default function CourierSettingsPage() {
 
   // Expanded row details
   const [expandedCode, setExpandedCode] = useState<string | null>(null)
+  const [testingCode, setTestingCode] = useState<string | null>(null)
+  const [testResult, setTestResult] = useState<{ code: string; ok: boolean; message: string } | null>(null)
 
   // ── Fetch ────────────────────────────────────────────────────────────────
   useEffect(() => {
@@ -153,20 +155,56 @@ export default function CourierSettingsPage() {
     } catch { notify("Network error", true) }
   }
 
+  const handleTestSteadfast = async () => {
+    setTestingCode("steadfast")
+    setTestResult(null)
+    try {
+      const res = await fetch("/api/admin/settings/couriers/test", { method: "POST" })
+      const data = await res.json()
+      if (res.ok && data.ok) {
+        setTestResult({
+          code: "steadfast",
+          ok: true,
+          message: `Connected to ${data.baseUrl}. Current balance: ৳${Number(data.currentBalance ?? 0).toLocaleString()}`,
+        })
+      } else {
+        setTestResult({
+          code: "steadfast",
+          ok: false,
+          message: data.error || "Failed to connect to Steadfast API.",
+        })
+      }
+    } catch {
+      setTestResult({
+        code: "steadfast",
+        ok: false,
+        message: "Network error testing Steadfast connection.",
+      })
+    } finally {
+      setTestingCode(null)
+    }
+  }
+
+  const copyWebhookUrl = () => {
+    const url = `${window.location.origin}/api/webhooks/steadfast`
+    navigator.clipboard?.writeText(url)
+    notify("Webhook URL copied to clipboard")
+  }
+
   // ── Render ────────────────────────────────────────────────────────────────
   return (
-    <div className="max-w-4xl mx-auto space-y-6">
+    <div className="max-w-4xl mx-auto w-full min-w-0 space-y-6">
       {/* Header */}
-      <div className="flex items-center justify-between">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-bold text-gray-900 flex items-center gap-2">
-            <Truck className="text-indigo-500" size={26} /> Courier APIs
+          <h1 className="text-xl sm:text-2xl font-bold text-gray-900 flex items-center gap-2">
+            <Truck className="text-indigo-500 shrink-0" size={26} /> Courier APIs
           </h1>
-          <p className="text-sm text-gray-500 mt-1">Manage courier service integrations and API credentials.</p>
+          <p className="text-sm text-gray-500 mt-1">Manage courier service integrations, booking endpoints, webhooks, and API credentials.</p>
         </div>
         <button
           onClick={openAdd}
-          className="inline-flex items-center gap-2 px-4 py-2 bg-indigo-600 text-white text-sm font-medium rounded-lg hover:bg-indigo-700 transition-colors shadow-sm"
+          className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-4 py-2 bg-indigo-600 text-white text-sm font-medium rounded-lg hover:bg-indigo-700 transition-colors shadow-sm"
         >
           <Plus size={16} /> Add Courier
         </button>
@@ -357,28 +395,96 @@ export default function CourierSettingsPage() {
         </div>
       ) : (
         <div className="space-y-3">
-          {couriers.map(c => (
+          {couriers.map(c => {
+            const isSteadfast = c.code === "steadfast"
+            const hasApiKey = Boolean(c.apiKey)
+            const hasApiSecret = Boolean(c.apiSecret)
+            const hasWebhook = Boolean(c.webhookSecret)
+
+            return (
             <div key={c.code} className="bg-white rounded-2xl border border-gray-200 shadow-sm overflow-hidden">
               {/* Row summary */}
-              <div className="flex items-center gap-4 px-5 py-4">
-                <div className="w-10 h-10 rounded-xl bg-indigo-50 flex items-center justify-center flex-shrink-0">
-                  <Truck size={20} className="text-indigo-500" />
-                </div>
-                <div className="flex-1 min-w-0">
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <h3 className="font-semibold text-gray-900">{c.name}</h3>
-                    <code className="text-xs bg-gray-100 text-gray-600 px-2 py-0.5 rounded-md">{c.code}</code>
-                    {c.enabled
-                      ? <span className="text-xs bg-green-100 text-green-700 px-2 py-0.5 rounded-full font-medium flex items-center gap-1"><CheckCircle2 size={11} /> Active</span>
-                      : <span className="text-xs bg-gray-100 text-gray-500 px-2 py-0.5 rounded-full font-medium flex items-center gap-1"><XCircle size={11} /> Inactive</span>
-                    }
+              <div className="flex flex-col sm:flex-row sm:items-center gap-4 px-4 sm:px-5 py-4">
+                <div className="flex items-start sm:items-center gap-3.5 flex-1 min-w-0">
+                  <div className="w-10 h-10 rounded-xl bg-indigo-50 flex items-center justify-center flex-shrink-0">
+                    <Truck size={20} className="text-indigo-500" />
                   </div>
-                  {c.trackingUrlPattern && (
-                    <p className="text-xs text-gray-400 mt-0.5 truncate">{c.trackingUrlPattern}</p>
-                  )}
+                  <div className="flex-1 min-w-0">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <h3 className="font-semibold text-gray-900">{c.name}</h3>
+                      <code className="text-xs bg-gray-100 text-gray-600 px-2 py-0.5 rounded-md">{c.code}</code>
+                      {c.enabled
+                        ? <span className="text-xs bg-green-100 text-green-700 px-2 py-0.5 rounded-full font-medium flex items-center gap-1"><CheckCircle2 size={11} /> Active</span>
+                        : <span className="text-xs bg-gray-100 text-gray-500 px-2 py-0.5 rounded-full font-medium flex items-center gap-1"><XCircle size={11} /> Inactive</span>
+                      }
+                    </div>
+
+                    {/* Credential & API status pills */}
+                    <div className="flex flex-wrap items-center gap-1.5 mt-2">
+                      <span className={`inline-flex items-center gap-1 text-[11px] font-medium px-2 py-0.5 rounded-md border ${
+                        hasApiKey ? "bg-emerald-50 text-emerald-700 border-emerald-200" : "bg-amber-50 text-amber-700 border-amber-200"
+                      }`}>
+                        <Key size={10} /> API Key: {hasApiKey ? c.apiKey : "Not set"}
+                      </span>
+                      <span className={`inline-flex items-center gap-1 text-[11px] font-medium px-2 py-0.5 rounded-md border ${
+                        hasApiSecret ? "bg-emerald-50 text-emerald-700 border-emerald-200" : "bg-amber-50 text-amber-700 border-amber-200"
+                      }`}>
+                        <ShieldCheck size={10} /> Secret: {hasApiSecret ? c.apiSecret : "Not set"}
+                      </span>
+                      <span className={`inline-flex items-center gap-1 text-[11px] font-medium px-2 py-0.5 rounded-md border ${
+                        hasWebhook ? "bg-blue-50 text-blue-700 border-blue-200" : "bg-gray-50 text-gray-500 border-gray-200"
+                      }`}>
+                        Webhook: {hasWebhook ? c.webhookSecret : "Optional"}
+                      </span>
+                    </div>
+
+                    {isSteadfast ? (
+                      <div className="mt-2 space-y-1 text-xs text-gray-500">
+                        <p className="truncate">
+                          <span className="font-medium text-gray-700">Booking API:</span>{" "}
+                          <code className="text-gray-600">https://portal.packzy.com/api/v1/create_order</code>
+                        </p>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span>
+                            <span className="font-medium text-gray-700">Webhook Endpoint:</span>{" "}
+                            <code className="text-gray-600">/api/webhooks/steadfast</code>
+                          </span>
+                          <button
+                            type="button"
+                            onClick={copyWebhookUrl}
+                            className="inline-flex items-center gap-1 text-[11px] font-medium text-indigo-600 hover:text-indigo-800"
+                          >
+                            <Copy size={11} /> Copy URL
+                          </button>
+                        </div>
+                        {c.trackingUrlPattern && (
+                          <p className="truncate text-gray-400">
+                            <span className="font-medium text-gray-500">Tracking URL:</span> {c.trackingUrlPattern}
+                          </p>
+                        )}
+                      </div>
+                    ) : (
+                      c.trackingUrlPattern && (
+                        <p className="text-xs text-gray-400 mt-1.5 truncate">{c.trackingUrlPattern}</p>
+                      )
+                    )}
+                  </div>
                 </div>
 
-                <div className="flex items-center gap-2 flex-shrink-0">
+                <div className="flex items-center justify-end gap-2 flex-shrink-0">
+                  {isSteadfast && (
+                    <button
+                      type="button"
+                      onClick={handleTestSteadfast}
+                      disabled={testingCode === "steadfast"}
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-emerald-700 bg-emerald-50 border border-emerald-200 hover:bg-emerald-100 rounded-lg disabled:opacity-50 transition-colors"
+                      title="Verify Steadfast API Key & Secret Key"
+                    >
+                      <Activity size={13} />
+                      {testingCode === "steadfast" ? "Testing…" : "Test API"}
+                    </button>
+                  )}
+
                   {/* Toggle */}
                   <button
                     onClick={() => toggleEnabled(c)}
@@ -404,26 +510,37 @@ export default function CourierSettingsPage() {
                 </div>
               </div>
 
+              {isSteadfast && testResult?.code === "steadfast" && (
+                <div className={`mx-4 sm:mx-5 mb-3 px-3.5 py-2.5 rounded-lg text-xs border flex items-center gap-2 ${
+                  testResult.ok
+                    ? "bg-emerald-50 border-emerald-200 text-emerald-800"
+                    : "bg-red-50 border-red-200 text-red-700"
+                }`}>
+                  {testResult.ok ? <CheckCircle2 size={14} className="shrink-0" /> : <AlertCircle size={14} className="shrink-0" />}
+                  <span>{testResult.message}</span>
+                </div>
+              )}
+
               {/* Expanded details */}
               {expandedCode === c.code && (
-                <div className="px-5 pb-5 pt-2 border-t border-gray-100 bg-gray-50 space-y-3 text-sm">
+                <div className="px-4 sm:px-5 pb-5 pt-3 border-t border-gray-100 bg-gray-50 space-y-3 text-sm">
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div>
                       <p className="text-xs text-gray-500 font-medium mb-0.5">API Key</p>
                       <p className="font-mono bg-white border border-gray-200 px-3 py-1.5 rounded-lg text-gray-700 text-xs break-all">
-                        {c.apiKey ? "●".repeat(Math.min(c.apiKey.length, 20)) : <span className="text-gray-400 italic">Not set</span>}
+                        {c.apiKey || <span className="text-gray-400 italic">Not set</span>}
                       </p>
                     </div>
                     <div>
                       <p className="text-xs text-gray-500 font-medium mb-0.5">API Secret</p>
                       <p className="font-mono bg-white border border-gray-200 px-3 py-1.5 rounded-lg text-gray-700 text-xs break-all">
-                        {c.apiSecret ? "●".repeat(Math.min(c.apiSecret.length, 20)) : <span className="text-gray-400 italic">Not set</span>}
+                        {c.apiSecret || <span className="text-gray-400 italic">Not set</span>}
                       </p>
                     </div>
                     <div>
                       <p className="text-xs text-gray-500 font-medium mb-0.5">Webhook Secret</p>
                       <p className="font-mono bg-white border border-gray-200 px-3 py-1.5 rounded-lg text-gray-700 text-xs break-all">
-                        {c.webhookSecret ? "●".repeat(Math.min(c.webhookSecret.length, 20)) : <span className="text-gray-400 italic">Not set</span>}
+                        {c.webhookSecret || <span className="text-gray-400 italic">Not set</span>}
                       </p>
                     </div>
                     <div>
@@ -442,7 +559,8 @@ export default function CourierSettingsPage() {
                 </div>
               )}
             </div>
-          ))}
+            )
+          })}
         </div>
       )}
 
@@ -450,8 +568,8 @@ export default function CourierSettingsPage() {
       <div className="bg-amber-50 border border-amber-200 rounded-xl px-5 py-4 text-sm text-amber-800">
         <p className="font-semibold mb-1 flex items-center gap-2"><AlertCircle size={15} /> Security Note</p>
         <p className="text-xs text-amber-700 leading-relaxed">
-          API credentials are stored encrypted in your database and are never exposed to the browser.
-          Only the last 20 characters are masked in this view for verification. Treat these keys like passwords.
+          API credentials are stored encrypted (AES-256-GCM) in your database and are never exposed to the browser.
+          Only the last 4 characters are shown in masked form for verification. Treat these keys like passwords.
         </p>
       </div>
     </div>

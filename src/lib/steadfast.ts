@@ -38,6 +38,7 @@ export interface SteadfastConsignmentResponse {
 export interface SteadfastApiResponse {
   status: number;
   message?: string;
+  current_balance?: number;
   consignment?: SteadfastConsignmentResponse;
   delivery_status?: string;
   errors?: Record<string, string[]>;
@@ -269,6 +270,16 @@ async function steadfastFetch(
 
     const data = (await res.json().catch(() => null)) as SteadfastApiResponse | null;
     if (!res.ok) {
+      if (res.status === 401 || res.status === 403) {
+        return {
+          ok: false,
+          status: res.status,
+          data,
+          error:
+            data?.message ||
+            `Steadfast API authentication failed (${res.status}). Check your Steadfast API Key and Secret Key.`,
+        };
+      }
       const validationMsg = data?.errors
         ? Object.values(data.errors).flat().join('; ')
         : undefined;
@@ -307,6 +318,32 @@ export async function getSteadfastStatusByInvoice(
     config,
     fetchImpl
   );
+}
+
+export async function testSteadfastConnection(
+  config: SteadfastConfig = getSteadfastConfig(),
+  fetchImpl: FetchLike = fetch
+) {
+  const result = await steadfastFetch(
+    '/get_balance',
+    { method: 'GET' },
+    config,
+    fetchImpl
+  );
+
+  if (!result.ok) {
+    return {
+      ok: false,
+      status: result.status,
+      error: result.error || 'Failed to authenticate with Steadfast API.',
+    };
+  }
+
+  return {
+    ok: true,
+    status: result.status,
+    currentBalance: result.data?.current_balance ?? 0,
+  };
 }
 
 export async function createSteadfastOrder(

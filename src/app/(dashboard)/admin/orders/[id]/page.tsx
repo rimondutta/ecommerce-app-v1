@@ -4,7 +4,7 @@ import { useEffect, useState } from "react"
 import { useParams, useRouter } from "next/navigation"
 import Link from "next/link"
 import Image from "next/image"
-import { ArrowLeft, Package, CreditCard, Truck, User, MapPin, Mail, Phone, Calendar, Trash2, Download, RefreshCw, Link2, Save, Clock } from "lucide-react"
+import { ArrowLeft, Package, CreditCard, Truck, User, MapPin, Mail, Phone, Calendar, Trash2, Download, RefreshCw, Link2, Save, Clock, Settings } from "lucide-react"
 
 interface OrderItem {
   title: string;
@@ -73,13 +73,26 @@ export default function AdminOrderDetailsPage() {
   const [regenerating, setRegenerating] = useState(false)
 
   // Courier assignment state
-  const [configuredCouriers, setConfiguredCouriers] = useState<{name:string;code:string}[]>([])
+  const [configuredCouriers, setConfiguredCouriers] = useState<{name:string;code:string;apiKey?:string;apiSecret?:string;webhookSecret?:string;enabled?:boolean}[]>([])
   const [courierForm, setCourierForm] = useState({
     courierName: '', trackingId: '', courierStatus: '', estimatedDeliveryDate: '', timelineNote: '', timelineLocation: ''
   })
   const [savingCourier, setSavingCourier] = useState(false)
   const [bookingSteadfast, setBookingSteadfast] = useState(false)
   const [steadfastNotice, setSteadfastNotice] = useState<{ type: 'success' | 'error'; text: string } | null>(null)
+  const [showSteadfastSettings, setShowSteadfastSettings] = useState(false)
+  const [steadfastShipmentForm, setSteadfastShipmentForm] = useState<{ codAmount: string; note: string }>({
+    codAmount: '',
+    note: '',
+  })
+  const [steadfastCredForm, setSteadfastCredForm] = useState({
+    apiKey: '',
+    apiSecret: '',
+    webhookSecret: '',
+    enabled: true,
+    exists: false,
+  })
+  const [savingSteadfastSettings, setSavingSteadfastSettings] = useState(false)
 
   const fetchOrder = async () => {
     try {
@@ -113,6 +126,11 @@ export default function AdminOrderDetailsPage() {
           const data = await res.json();
           if (!ignore && data.order) {
             setOrder(data.order);
+            const defaultCod = data.order.paymentStatus === 'paid' ? 0 : Math.max(0, Math.round(Number(data.order.totalAmount || 0)));
+            setSteadfastShipmentForm({
+              codAmount: String(defaultCod),
+              note: data.order.notes || '',
+            });
             setCourierForm(prev => ({
               ...prev,
               courierName: data.order.courier?.name || '',
@@ -133,7 +151,18 @@ export default function AdminOrderDetailsPage() {
         const r = await fetch('/api/admin/settings/couriers');
         const d = await r.json();
         if (!ignore) {
-          setConfiguredCouriers((d.couriers ?? []).filter((c: { enabled?: boolean }) => c.enabled));
+          const allCouriers = d.couriers ?? [];
+          setConfiguredCouriers(allCouriers.filter((c: { enabled?: boolean }) => c.enabled));
+          const sf = allCouriers.find((c: { code?: string }) => c.code === 'steadfast');
+          if (sf) {
+            setSteadfastCredForm({
+              apiKey: sf.apiKey || '',
+              apiSecret: sf.apiSecret || '',
+              webhookSecret: sf.webhookSecret || '',
+              enabled: Boolean(sf.enabled),
+              exists: true,
+            });
+          }
         }
       } catch {
         // ignore
@@ -205,10 +234,22 @@ export default function AdminOrderDetailsPage() {
     setBookingSteadfast(true)
     setSteadfastNotice(null)
     try {
+      const parsedCod =
+        steadfastShipmentForm.codAmount.trim() !== ''
+          ? Number(steadfastShipmentForm.codAmount)
+          : undefined
       const res = await fetch('/api/admin/orders/courier/steadfast', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ orderIds: [order._id] }),
+        body: JSON.stringify({
+          orderIds: [order._id],
+          overrides: {
+            [order._id]: {
+              ...(parsedCod !== undefined && Number.isFinite(parsedCod) ? { codAmount: parsedCod } : {}),
+              ...(steadfastShipmentForm.note.trim() ? { note: steadfastShipmentForm.note.trim() } : {}),
+            },
+          },
+        }),
       })
       const data = await res.json()
       const item = data?.results?.[0]
@@ -228,6 +269,48 @@ export default function AdminOrderDetailsPage() {
       setSteadfastNotice({ type: 'error', text: 'Network error contacting Steadfast API.' })
     } finally {
       setBookingSteadfast(false)
+    }
+  }
+
+  const handleSaveSteadfastSettings = async () => {
+    setSavingSteadfastSettings(true)
+    setSteadfastNotice(null)
+    try {
+      const res = await fetch('/api/admin/settings/couriers', {
+        method: steadfastCredForm.exists ? 'PUT' : 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name: 'Steadfast',
+          code: 'steadfast',
+          apiKey: steadfastCredForm.apiKey,
+          apiSecret: steadfastCredForm.apiSecret,
+          webhookSecret: steadfastCredForm.webhookSecret,
+          trackingUrlPattern: 'https://steadfast.com.bd/tracking/{trackingId}',
+          enabled: steadfastCredForm.enabled,
+        }),
+      })
+      const data = await res.json()
+      if (!res.ok) {
+        setSteadfastNotice({ type: 'error', text: data.error || 'Failed to save Steadfast settings.' })
+        return
+      }
+      const allCouriers = data.couriers ?? []
+      setConfiguredCouriers(allCouriers.filter((c: { enabled?: boolean }) => c.enabled))
+      const sf = allCouriers.find((c: { code?: string }) => c.code === 'steadfast')
+      if (sf) {
+        setSteadfastCredForm({
+          apiKey: sf.apiKey || '',
+          apiSecret: sf.apiSecret || '',
+          webhookSecret: sf.webhookSecret || '',
+          enabled: Boolean(sf.enabled),
+          exists: true,
+        })
+      }
+      setSteadfastNotice({ type: 'success', text: 'Steadfast settings saved securely.' })
+    } catch {
+      setSteadfastNotice({ type: 'error', text: 'Network error saving Steadfast settings.' })
+    } finally {
+      setSavingSteadfastSettings(false)
     }
   }
 
@@ -394,21 +477,158 @@ export default function AdminOrderDetailsPage() {
 
           {/* Courier Assignment */}
           <div className="bg-white rounded-xl shadow-sm border border-gray-200 p-4 sm:p-6 space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center justify-between gap-2 sm:gap-3">
               <h2 className="text-base sm:text-lg font-semibold text-gray-900 flex items-center gap-2">
                 <Truck className="text-indigo-400 shrink-0" size={20} /> Courier Assignment
               </h2>
-              {!(order.courier?.bookingStatus === 'booked' && order.courier?.consignmentId) && (
+              <div className="flex flex-wrap items-center gap-2">
                 <button
-                  onClick={handleBookSteadfast}
-                  disabled={bookingSteadfast || updating}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white bg-emerald-600 hover:bg-emerald-700 rounded-md disabled:opacity-50 transition-colors"
+                  type="button"
+                  onClick={() => setShowSteadfastSettings(v => !v)}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md border transition-colors ${
+                    showSteadfastSettings
+                      ? 'bg-gray-900 text-white border-gray-900'
+                      : 'bg-white text-gray-700 border-gray-300 hover:bg-gray-50'
+                  }`}
                 >
-                  <Truck size={14} />
-                  {bookingSteadfast ? 'Booking…' : 'Send to Steadfast'}
+                  <Settings size={14} />
+                  Steadfast Settings
                 </button>
-              )}
+                {!(order.courier?.bookingStatus === 'booked' && order.courier?.consignmentId) && (
+                  <button
+                    onClick={handleBookSteadfast}
+                    disabled={bookingSteadfast || updating}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white bg-emerald-600 hover:bg-emerald-700 rounded-md disabled:opacity-50 transition-colors"
+                  >
+                    <Truck size={14} />
+                    {bookingSteadfast ? 'Booking…' : 'Send to Steadfast'}
+                  </button>
+                )}
+              </div>
             </div>
+
+            {showSteadfastSettings && (
+              <div className="rounded-xl border border-emerald-200 bg-emerald-50/40 p-4 space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h3 className="text-sm font-semibold text-gray-900">Send to Steadfast Settings</h3>
+                    <p className="text-xs text-gray-500">
+                      Configure parcel COD/note for this shipment and Steadfast API credentials.
+                    </p>
+                  </div>
+                  <Link
+                    href="/admin/settings/couriers"
+                    className="text-xs font-medium text-emerald-700 hover:text-emerald-900 underline"
+                  >
+                    Open Full Courier APIs
+                  </Link>
+                </div>
+
+                {/* Per-order Steadfast dispatch overrides */}
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div>
+                    <label className="block text-xs font-medium text-gray-700 mb-1">
+                      COD Amount (৳)
+                    </label>
+                    <input
+                      type="number"
+                      min={0}
+                      value={steadfastShipmentForm.codAmount}
+                      onChange={e =>
+                        setSteadfastShipmentForm(p => ({ ...p, codAmount: e.target.value }))
+                      }
+                      className="w-full bg-white border border-gray-300 text-gray-900 text-sm rounded-lg p-2 focus:ring-emerald-500 focus:border-emerald-500"
+                    />
+                  </div>
+                  <div className="sm:col-span-2">
+                    <label className="block text-xs font-medium text-gray-700 mb-1">
+                      Steadfast Delivery Instruction / Note
+                    </label>
+                    <input
+                      type="text"
+                      maxLength={250}
+                      value={steadfastShipmentForm.note}
+                      onChange={e =>
+                        setSteadfastShipmentForm(p => ({ ...p, note: e.target.value }))
+                      }
+                      placeholder="Optional delivery note for Steadfast rider…"
+                      className="w-full bg-white border border-gray-300 text-gray-900 text-sm rounded-lg p-2 focus:ring-emerald-500 focus:border-emerald-500"
+                    />
+                  </div>
+                </div>
+
+                {/* Steadfast Merchant API credentials */}
+                <div className="pt-3 border-t border-emerald-200/70 space-y-3">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-semibold uppercase tracking-wider text-gray-700">
+                      Steadfast API Credentials (Encrypted at Rest)
+                    </span>
+                    <label className="inline-flex items-center gap-2 text-xs font-medium text-gray-700 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={steadfastCredForm.enabled}
+                        onChange={e =>
+                          setSteadfastCredForm(p => ({ ...p, enabled: e.target.checked }))
+                        }
+                        className="w-4 h-4 rounded border-gray-300 text-emerald-600 focus:ring-emerald-500"
+                      />
+                      Enabled
+                    </label>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <div>
+                      <label className="block text-xs font-medium text-gray-700 mb-1">API Key</label>
+                      <input
+                        type="text"
+                        value={steadfastCredForm.apiKey}
+                        onChange={e =>
+                          setSteadfastCredForm(p => ({ ...p, apiKey: e.target.value }))
+                        }
+                        placeholder="Steadfast Api-Key"
+                        className="w-full bg-white border border-gray-300 text-gray-900 text-sm rounded-lg p-2 focus:ring-emerald-500 focus:border-emerald-500"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium text-gray-700 mb-1">Secret Key</label>
+                      <input
+                        type="password"
+                        value={steadfastCredForm.apiSecret}
+                        onChange={e =>
+                          setSteadfastCredForm(p => ({ ...p, apiSecret: e.target.value }))
+                        }
+                        placeholder="Steadfast Secret-Key"
+                        className="w-full bg-white border border-gray-300 text-gray-900 text-sm rounded-lg p-2 focus:ring-emerald-500 focus:border-emerald-500"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium text-gray-700 mb-1">
+                        Webhook Secret / Bearer
+                      </label>
+                      <input
+                        type="password"
+                        value={steadfastCredForm.webhookSecret}
+                        onChange={e =>
+                          setSteadfastCredForm(p => ({ ...p, webhookSecret: e.target.value }))
+                        }
+                        placeholder="Optional webhook token"
+                        className="w-full bg-white border border-gray-300 text-gray-900 text-sm rounded-lg p-2 focus:ring-emerald-500 focus:border-emerald-500"
+                      />
+                    </div>
+                  </div>
+                  <div className="flex justify-end">
+                    <button
+                      type="button"
+                      onClick={handleSaveSteadfastSettings}
+                      disabled={savingSteadfastSettings}
+                      className="w-full sm:w-auto inline-flex items-center justify-center gap-1.5 px-3.5 py-1.5 text-xs font-medium text-white bg-gray-900 hover:bg-gray-800 rounded-md disabled:opacity-50 transition-colors"
+                    >
+                      <Save size={13} />
+                      {savingSteadfastSettings ? 'Saving…' : 'Save Steadfast Settings'}
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
 
             {steadfastNotice && (
               <div
