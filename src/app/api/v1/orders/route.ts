@@ -16,7 +16,7 @@ import { z } from 'zod';
 import connectToDatabase from '@/lib/db';
 import Order from '@/models/Order';
 import Product from '@/models/Product';
-import { isRateLimited } from '@/lib/ratelimit';
+import { checkRateLimit, createRateLimitResponse, getClientIp } from '@/lib/ratelimit';
 
 const OrderItemSchema = z.object({
   productId: z.string().min(1, "Product ID is required"),
@@ -47,14 +47,10 @@ const OrderSchema = z.object({
 
 export async function POST(req: Request) {
   try {
-    const forwarded = req.headers.get('x-forwarded-for');
-    const ip = forwarded?.split(',')[0]?.trim() || 'unknown';
-    
-    if (await isRateLimited(ip)) {
-      return NextResponse.json(
-        { data: null, error: 'Too many requests. Please try again later.' },
-        { status: 429 }
-      );
+    const ip = getClientIp(req);
+    const rateResult = await checkRateLimit(`route:v1_order:${ip}`, 'order');
+    if (!rateResult.success) {
+      return createRateLimitResponse(rateResult);
     }
 
     const body = await req.json();

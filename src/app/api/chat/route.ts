@@ -14,6 +14,7 @@ import Product from '@/models/Product';
 import Settings from '@/models/Settings';
 import AiSettings, { IAiSettings } from '@/models/AiSettings';
 import { getAICandidateSpecs } from '@/lib/ai/providers';
+import { checkRateLimit, createRateLimitResponse, getClientIp } from '@/lib/ratelimit';
 import { NextResponse } from 'next/server';
 
 export const maxDuration = 60;
@@ -214,6 +215,11 @@ export async function GET() {
 
 export async function POST(req: Request) {
   try {
+    const rateResult = await checkRateLimit(`route:chat:${getClientIp(req)}`, 'ai');
+    if (!rateResult.success) {
+      return createRateLimitResponse(rateResult);
+    }
+
     await connectToDatabase();
     const [settings, storeSettings] = await Promise.all([
       AiSettings.findOne({ key: 'global' }).lean() as Promise<IAiSettings | null>,

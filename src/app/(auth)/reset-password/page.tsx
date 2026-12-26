@@ -42,7 +42,7 @@ function ResetPasswordForm() {
       const res = await fetch("/api/auth/verify-reset-otp", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email, otp }),
+        body: JSON.stringify({ email: email.trim().toLowerCase(), otp: otp.trim() }),
       });
 
       const data = await res.json();

@@ -5,10 +5,16 @@ import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
 import { getJwtSecret } from "@/lib/jwt-secret";
 import { getCorsHeaders, handleCorsPreflight } from "@/lib/cors";
+import { checkRateLimit, createRateLimitResponse, getClientIp } from "@/lib/ratelimit";
 
 export async function POST(req: Request) {
   const cors = getCorsHeaders(req, "POST, OPTIONS");
   try {
+    const rateResult = await checkRateLimit(`route:mobile_login:${getClientIp(req)}`, 'auth');
+    if (!rateResult.success) {
+      return createRateLimitResponse(rateResult, cors);
+    }
+
     await connectToDatabase();
     const { email, password } = await req.json();
 

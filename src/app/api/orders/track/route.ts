@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import dbConnect from '@/lib/db';
 import Order from '@/models/Order';
 import { getCourierTrackingUrl, getTrackingSteps } from '@/lib/courier';
+import { checkRateLimit, createRateLimitResponse, getClientIp } from '@/lib/ratelimit';
 
 
 interface TrackProduct {
@@ -45,6 +46,11 @@ interface TrackOrderDoc {
 
 export async function GET(req: Request) {
   try {
+    const rateResult = await checkRateLimit(`route:track:${getClientIp(req)}`, 'sensitive');
+    if (!rateResult.success) {
+      return createRateLimitResponse(rateResult);
+    }
+
     await dbConnect();
     const { searchParams } = new URL(req.url);
     const orderId = searchParams.get('orderId') || searchParams.get('id') || searchParams.get('invoiceNumber');

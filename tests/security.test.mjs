@@ -1,5 +1,40 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import module from 'node:module';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+
+const srcRoot = path.resolve('src');
+if (typeof module.registerHooks === 'function') {
+  module.registerHooks({
+    resolve(specifier, context, nextResolve) {
+      if (specifier.startsWith('@/')) {
+        const base = path.join(srcRoot, specifier.slice(2));
+        const candidates = [base, `${base}.ts`, `${base}.tsx`, path.join(base, 'index.ts')];
+        for (const candidate of candidates) {
+          if (fs.existsSync(candidate) && fs.statSync(candidate).isFile()) {
+            return nextResolve(pathToFileURL(candidate).href, context);
+          }
+        }
+      }
+      if ((specifier.startsWith('./') || specifier.startsWith('../')) && context.parentURL?.startsWith('file:')) {
+        const parentFile = fileURLToPath(context.parentURL);
+        const parentDir = path.dirname(parentFile);
+        if (parentDir.toLowerCase().startsWith(srcRoot.toLowerCase())) {
+          const base = path.resolve(parentDir, specifier);
+          const candidates = [base, `${base}.ts`, `${base}.tsx`, path.join(base, 'index.ts')];
+          for (const candidate of candidates) {
+            if (fs.existsSync(candidate) && fs.statSync(candidate).isFile()) {
+              return nextResolve(pathToFileURL(candidate).href, context);
+            }
+          }
+        }
+      }
+      return nextResolve(specifier, context);
+    },
+  });
+}
 
 // Helper tests for core security routines
 test('Security: Image Magic Byte Verification', async (t) => {
@@ -152,5 +187,102 @@ test('Concurrency: Atomic Stock Condition Verification', async (t) => {
     assert.equal(order1.modifiedCount, 1, 'First order succeeded');
     assert.equal(order2.modifiedCount, 0, 'Second order prevented from driving stock negative');
     assert.equal(product.stock, 0, 'Inventory never drops below zero');
+  });
+});
+
+test('Rate Limiting: Multi-tier enforcement, headers, IP extraction & proxy coverage', async (t) => {
+  const fs = await import('node:fs');
+  const path = await import('node:path');
+  const {
+    checkRateLimit,
+    createRateLimitResponse,
+    attachRateLimitHeaders,
+    getClientIp,
+    resetRateLimitMemoryStore,
+  } = await import('../src/lib/ratelimit.ts');
+
+  await t.test('enforces auth tier limit (5/min) and blocks 6th attempt with 429 headers', async () => {
+    resetRateLimitMemoryStore();
+    for (let i = 1; i <= 5; i++) {
+      const res = await checkRateLimit('ip-auth-test', 'auth', { skipRedis: true });
+      assert.equal(res.success, true);
+      assert.equal(res.limit, 5);
+      assert.equal(res.remaining, 5 - i);
+    }
+    const blocked = await checkRateLimit('ip-auth-test', 'auth', { skipRedis: true });
+    assert.equal(blocked.success, false);
+    assert.equal(blocked.remaining, 0);
+
+    const response = createRateLimitResponse(blocked, { 'Access-Control-Allow-Origin': '*' });
+    assert.equal(response.status, 429);
+    assert.ok(Number(response.headers.get('Retry-After')) >= 1);
+    assert.equal(response.headers.get('X-RateLimit-Limit'), '5');
+    assert.equal(response.headers.get('X-RateLimit-Remaining'), '0');
+    assert.equal(response.headers.get('Access-Control-Allow-Origin'), '*');
+  });
+
+  await t.test('enforces upload (10/min), sensitive (15/min), and global (60/min) tiers in memory', async () => {
+    resetRateLimitMemoryStore();
+    for (let i = 0; i < 10; i++) {
+      assert.equal((await checkRateLimit('ip-up', 'upload', { skipRedis: true })).success, true);
+    }
+    assert.equal((await checkRateLimit('ip-up', 'upload', { skipRedis: true })).success, false);
+
+    for (let i = 0; i < 15; i++) {
+      assert.equal((await checkRateLimit('ip-sens', 'sensitive', { skipRedis: true })).success, true);
+    }
+    assert.equal((await checkRateLimit('ip-sens', 'sensitive', { skipRedis: true })).success, false);
+
+    const okGlobal = await checkRateLimit('ip-glob', 'global', { skipRedis: true });
+    assert.equal(okGlobal.success, true);
+    assert.equal(okGlobal.limit, 60);
+
+    const okRead = await checkRateLimit('ip-read', 'read');
+    assert.equal(okRead.success, true);
+    assert.equal(okRead.limit, 120);
+  });
+
+  await t.test('attaches X-RateLimit headers to allowed responses & extracts client IP', () => {
+    const fakeReq = {
+      headers: new Headers({
+        'x-forwarded-for': '203.0.113.10, 10.0.0.1',
+        'x-real-ip': '198.51.100.2',
+      }),
+    };
+    assert.equal(getClientIp(fakeReq), '203.0.113.10');
+
+    const res = new Response('ok', { status: 200 });
+    attachRateLimitHeaders(res, {
+      success: true,
+      limit: 60,
+      remaining: 59,
+      reset: 1234567890,
+      retryAfter: 60,
+      source: 'emergency-memory',
+    });
+    assert.equal(res.headers.get('X-RateLimit-Limit'), '60');
+    assert.equal(res.headers.get('X-RateLimit-Remaining'), '59');
+    assert.equal(res.headers.get('X-RateLimit-Reset'), '1234567890');
+  });
+
+  await t.test('proxy middleware covers NextAuth credentials login, uploads, coupons, tracking & headers', () => {
+    const proxySrc = fs.readFileSync(path.resolve('src/proxy.ts'), 'utf8');
+    assert.match(proxySrc, /\/api\/auth\/callback\/credentials/);
+    assert.match(proxySrc, /\/api\/admin\/upload/);
+    assert.match(proxySrc, /\/api\/orders\/track/);
+    assert.match(proxySrc, /\/api\/store\/coupons\/validate/);
+    assert.match(proxySrc, /attachRateLimitHeaders/);
+  });
+
+  await t.test('forgot-password UI components transition cleanly to OTP verification step', () => {
+    const modalSrc = fs.readFileSync(path.resolve('src/components/auth/AuthModal.tsx'), 'utf8');
+    assert.match(modalSrc, /forgotStep === "otp"/);
+    assert.match(modalSrc, /\/api\/auth\/verify-reset-otp/);
+    assert.match(modalSrc, /\/api\/auth\/reset-password/);
+
+    const forgotPageSrc = fs.readFileSync(path.resolve('src/app/(auth)/forgot-password/page.tsx'), 'utf8');
+    assert.match(forgotPageSrc, /step === "otp"/);
+    assert.match(forgotPageSrc, /\/api\/auth\/verify-reset-otp/);
+    assert.match(forgotPageSrc, /\/api\/auth\/reset-password/);
   });
 });

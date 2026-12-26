@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import connectToDatabase from '@/lib/db';
 import AiSettings, { IAiSettings } from '@/models/AiSettings';
-import { isRateLimited } from '@/lib/ratelimit';
+import { checkRateLimit, createRateLimitResponse, getClientIp } from '@/lib/ratelimit';
 import { getProductSuggestions } from '@/lib/ai/suggestions';
 
 const SuggestSchema = z.object({
@@ -42,15 +42,11 @@ export async function GET(req: Request) {
 
 export async function POST(req: Request) {
   try {
-    const forwarded = req.headers.get('x-forwarded-for');
-    const ip = forwarded?.split(',')[0]?.trim() || 'unknown';
+    const ip = getClientIp(req);
 
-    const rateLimited = await isRateLimited(`ai_suggest_${ip}`, 'global');
-    if (rateLimited) {
-      return NextResponse.json(
-        { error: 'অতিরিক্ত অনুরোধ করা হয়েছে। কিছুক্ষণ পর চেষ্টা করুন।' },
-        { status: 429 }
-      );
+    const rateResult = await checkRateLimit(`ai_suggest_${ip}`, 'ai');
+    if (!rateResult.success) {
+      return createRateLimitResponse(rateResult);
     }
 
     const body = await req.json().catch(() => ({}));

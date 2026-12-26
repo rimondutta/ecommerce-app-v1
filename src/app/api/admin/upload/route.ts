@@ -4,6 +4,7 @@ import { authOptions } from '@/lib/auth';
 import { uploadImage, deleteImage, isCloudinaryUrl } from '@/lib/cloudinary';
 import { validateImageBuffer, sanitizeFilename } from '@/lib/imageValidator';
 import { logger } from '@/lib/logger';
+import { checkRateLimit, createRateLimitResponse } from '@/lib/ratelimit';
 
 export async function POST(req: Request) {
   try {
@@ -13,6 +14,11 @@ export async function POST(req: Request) {
         user: session?.user?.email || 'unauthenticated',
       });
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    }
+
+    const rateResult = await checkRateLimit(`route:admin_upload:${session.user.email || session.user.id}`, 'upload');
+    if (!rateResult.success) {
+      return createRateLimitResponse(rateResult);
     }
 
     const formData = await req.formData();

@@ -1,15 +1,31 @@
 import { withAuth } from "next-auth/middleware";
 import { NextRequest, NextFetchEvent, NextResponse } from 'next/server';
-import { checkRateLimit, createRateLimitResponse } from "@/lib/ratelimit";
+import {
+  attachRateLimitHeaders,
+  checkRateLimit,
+  createRateLimitResponse,
+  getClientIp,
+  type RateLimitResult,
+  type RateLimitTier,
+} from "@/lib/ratelimit";
 import { handleCorsPreflight, getCorsHeaders } from "@/lib/cors";
 
 // Sensitive auth endpoints that must be strictly rate-limited against brute force
 const SENSITIVE_AUTH_PREFIXES = [
+  '/api/auth/callback/credentials',
   '/api/auth/mobile/login',
+  '/api/auth/mobile/google',
   '/api/auth/register',
   '/api/auth/forgot-password',
   '/api/auth/verify-reset-otp',
   '/api/auth/reset-password',
+];
+
+// NextAuth read/session-check internal endpoints that run frequently on client mount
+const NEXTAUTH_SESSION_READ_PREFIXES = [
+  '/api/auth/session',
+  '/api/auth/csrf',
+  '/api/auth/providers',
 ];
 
 // ─── Routes whose responses must never be served from a shared cache ──────────
@@ -29,7 +45,7 @@ const PRIVATE_ROUTE_PREFIXES = [
 ];
 
 // Public read-only catalog/settings GET routes that are already edge/memory cached;
-// skipping distributed Redis rate-limiting on these avoids an extra Upstash HTTP roundtrip per page load.
+// uses fast in-memory 'read' tier (120 req/min) to protect against bursts with zero Redis latency.
 const PUBLIC_FAST_GET_PREFIXES = [
   '/api/categories',
   '/api/menu',
@@ -42,6 +58,55 @@ const PUBLIC_FAST_GET_PREFIXES = [
 
 function isPrivateRoute(pathname: string): boolean {
   return PRIVATE_ROUTE_PREFIXES.some((prefix) => pathname.startsWith(prefix));
+}
+
+function resolveApiRateLimit(
+  pathname: string,
+  method: string
+): { tier: RateLimitTier; skipRedis?: boolean } | null {
+  if (!pathname.startsWith('/api/')) return null;
+
+  if (SENSITIVE_AUTH_PREFIXES.some((prefix) => pathname.startsWith(prefix))) {
+    return { tier: 'auth' };
+  }
+
+  if (
+    NEXTAUTH_SESSION_READ_PREFIXES.some((prefix) => pathname.startsWith(prefix)) &&
+    method === 'GET'
+  ) {
+    return null;
+  }
+
+  if (pathname.startsWith('/api/admin/upload') || pathname.startsWith('/api/users/profile/image')) {
+    return { tier: 'upload' };
+  }
+
+  if (
+    method === 'POST' &&
+    (pathname.startsWith('/api/store/orders') ||
+      pathname.startsWith('/api/v1/orders') ||
+      pathname.startsWith('/api/payment/create-intent'))
+  ) {
+    return { tier: 'order' };
+  }
+
+  if (
+    pathname.startsWith('/api/orders/track') ||
+    pathname.startsWith('/api/store/coupons/validate') ||
+    /^\/api\/(?:store\/)?products\/[^/]+\/reviews/.test(pathname)
+  ) {
+    return { tier: 'sensitive' };
+  }
+
+  if (pathname.startsWith('/api/chat') || pathname.startsWith('/api/ai/')) {
+    return { tier: 'ai' };
+  }
+
+  if (method === 'GET' && PUBLIC_FAST_GET_PREFIXES.some((prefix) => pathname.startsWith(prefix))) {
+    return { tier: 'read', skipRedis: true };
+  }
+
+  return { tier: 'global' };
 }
 
 const authMiddleware = withAuth({
@@ -65,14 +130,6 @@ const authMiddleware = withAuth({
   }
 });
 
-function getClientIp(req: NextRequest): string {
-  const forwarded = req.headers.get("x-forwarded-for");
-  if (forwarded) {
-    return forwarded.split(",")[0].trim();
-  }
-  return req.headers.get("x-real-ip") ?? "127.0.0.1";
-}
-
 export default async function middleware(req: NextRequest, event: NextFetchEvent) {
   const { pathname } = req.nextUrl;
   const ip = getClientIp(req);
@@ -82,45 +139,20 @@ export default async function middleware(req: NextRequest, event: NextFetchEvent
     return handleCorsPreflight(req);
   }
 
-  // ── 1. Strict rate limiting on sensitive authentication routes ───────────────
-  const isSensitiveAuth = SENSITIVE_AUTH_PREFIXES.some((prefix) => pathname.startsWith(prefix));
-  if (isSensitiveAuth) {
-    const rateLimit = await checkRateLimit(ip, 'auth');
-    if (!rateLimit.success) {
-      const resp = createRateLimitResponse(rateLimit);
-      const corsHeaders = getCorsHeaders(req);
-      for (const [k, v] of Object.entries(corsHeaders)) {
-        resp.headers.set(k, v);
-      }
-      return resp;
+  // ── 1. Tiered rate limiting across all /api/ endpoints ──────────────────────
+  let apiRateLimit: RateLimitResult | null = null;
+  const limitRule = resolveApiRateLimit(pathname, req.method);
+
+  if (limitRule) {
+    apiRateLimit = await checkRateLimit(`proxy:${ip}`, limitRule.tier, {
+      skipRedis: limitRule.skipRedis,
+    });
+    if (!apiRateLimit.success) {
+      return createRateLimitResponse(apiRateLimit, getCorsHeaders(req));
     }
   }
 
-  // ── 2. General rate limiting on other /api/ routes (excluding NextAuth internals & cached public GETs) ──
-  const isNextAuthInternal = pathname.startsWith('/api/auth/') && !isSensitiveAuth;
-  const isFastPublicGet =
-    req.method === 'GET' &&
-    PUBLIC_FAST_GET_PREFIXES.some((prefix) => pathname.startsWith(prefix));
-
-  if (!isNextAuthInternal && !isFastPublicGet && pathname.startsWith('/api/')) {
-    const tier = pathname.startsWith('/api/store/orders') || pathname.startsWith('/api/v1/orders')
-      ? 'order'
-      : pathname.startsWith('/api/chat') || pathname.startsWith('/api/ai')
-      ? 'ai'
-      : 'global';
-
-    const rateLimit = await checkRateLimit(ip, tier);
-    if (!rateLimit.success) {
-      const resp = createRateLimitResponse(rateLimit);
-      const corsHeaders = getCorsHeaders(req);
-      for (const [k, v] of Object.entries(corsHeaders)) {
-        resp.headers.set(k, v);
-      }
-      return resp;
-    }
-  }
-
-  // ── 3. Cache poisoning protection & private routes ──────────────────────────
+  // ── 2. Cache poisoning protection & private routes ──────────────────────────
   if (isPrivateRoute(pathname)) {
     // Run auth checks first for these protected routes
     const authResult = await (authMiddleware as (req: NextRequest, event: NextFetchEvent) => Promise<NextResponse | Response | undefined>)(req, event);
@@ -135,12 +167,13 @@ export default async function middleware(req: NextRequest, event: NextFetchEvent
     response.headers.set('Cache-Control', 'private, no-store');
     response.headers.set('Vary', 'Cookie, Authorization, Origin');
 
-    // Attach dynamic CORS headers to API responses
+    // Attach dynamic CORS & rate-limit headers to API responses
     if (pathname.startsWith('/api/')) {
       const corsHeaders = getCorsHeaders(req);
       for (const [k, v] of Object.entries(corsHeaders)) {
         response.headers.set(k, v);
       }
+      if (apiRateLimit) attachRateLimitHeaders(response, apiRateLimit);
     }
 
     return response;
@@ -153,6 +186,7 @@ export default async function middleware(req: NextRequest, event: NextFetchEvent
     for (const [k, v] of Object.entries(corsHeaders)) {
       finalResponse.headers.set(k, v);
     }
+    if (apiRateLimit) attachRateLimitHeaders(finalResponse, apiRateLimit);
   }
 
   return finalResponse;

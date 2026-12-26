@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
-import { isRateLimited } from '@/lib/ratelimit';
+import { checkRateLimit, createRateLimitResponse, getClientIp } from '@/lib/ratelimit';
 import { processOrderAgentTurn } from '@/lib/ai/orderAgent';
 import { isOrderAgentAvailable, getAIProviders } from '@/lib/ai/providers';
 
@@ -29,19 +29,12 @@ export async function GET() {
 
 export async function POST(req: Request) {
   try {
-    const forwarded = req.headers.get('x-forwarded-for');
-    const ip = forwarded?.split(',')[0]?.trim() || 'unknown';
+    const ip = getClientIp(req);
 
     // AI-tier rate limit per IP (supports full multi-turn order flow without hitting auth 5/min cap)
-    const rateLimited = await isRateLimited(`ai_order_${ip}`, 'ai');
-    if (rateLimited) {
-      return NextResponse.json(
-        {
-          error: 'অতিরিক্ত অনুরোধ করা হয়েছে। অনুগ্রহ করে কিছুক্ষণ পর আবার চেষ্টা করুন।',
-          reply: 'অতিরিক্ত অনুরোধ করা হয়েছে। অনুগ্রহ করে কিছুক্ষণ পর আবার চেষ্টা করুন।',
-        },
-        { status: 429 }
-      );
+    const rateResult = await checkRateLimit(`ai_order_${ip}`, 'ai');
+    if (!rateResult.success) {
+      return createRateLimitResponse(rateResult);
     }
 
     // Check if feature is enabled and configured

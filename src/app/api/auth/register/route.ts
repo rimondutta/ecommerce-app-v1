@@ -4,11 +4,17 @@ import connectToDatabase from '@/lib/db';
 import User from '@/models/User';
 import { getCorsHeaders, handleCorsPreflight } from '@/lib/cors';
 import { logger } from '@/lib/logger';
+import { checkRateLimit, createRateLimitResponse, getClientIp } from '@/lib/ratelimit';
 
 export async function POST(request: Request) {
   const cors = getCorsHeaders(request, 'POST, OPTIONS');
 
   try {
+    const rateResult = await checkRateLimit(`route:register:${getClientIp(request)}`, 'auth');
+    if (!rateResult.success) {
+      return createRateLimitResponse(rateResult, cors);
+    }
+
     const { name, email, password } = await request.json();
 
     if (!name || !email || !password) {

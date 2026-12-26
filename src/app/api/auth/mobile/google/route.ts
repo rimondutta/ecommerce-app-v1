@@ -6,6 +6,7 @@ import jwt from "jsonwebtoken";
 import { randomUUID } from "crypto";
 import { getJwtSecret } from "@/lib/jwt-secret";
 import { getCorsHeaders, handleCorsPreflight } from "@/lib/cors";
+import { checkRateLimit, createRateLimitResponse, getClientIp } from "@/lib/ratelimit";
 
 export async function OPTIONS(req: Request) {
   return handleCorsPreflight(req, "POST, OPTIONS");
@@ -14,6 +15,11 @@ export async function OPTIONS(req: Request) {
 export async function POST(req: Request) {
   const cors = getCorsHeaders(req, "POST, OPTIONS");
   try {
+    const rateResult = await checkRateLimit(`route:mobile_google:${getClientIp(req)}`, 'auth');
+    if (!rateResult.success) {
+      return createRateLimitResponse(rateResult, cors);
+    }
+
     const { accessToken } = await req.json();
 
     if (!accessToken) {

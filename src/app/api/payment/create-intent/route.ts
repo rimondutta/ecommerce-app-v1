@@ -2,6 +2,7 @@ import { NextResponse, NextRequest } from 'next/server';
 import { calculateOrderPricing } from '@/lib/pricing';
 import { getCorsHeaders } from '@/lib/cors';
 import { logger } from '@/lib/logger';
+import { checkRateLimit, createRateLimitResponse, getClientIp } from '@/lib/ratelimit';
 import Order from '@/models/Order';
 import connectToDatabase from '@/lib/db';
 
@@ -16,6 +17,11 @@ export async function POST(req: NextRequest) {
   const cors = getCorsHeaders(req);
 
   try {
+    const rateResult = await checkRateLimit(`route:payment_intent:${getClientIp(req)}`, 'order');
+    if (!rateResult.success) {
+      return createRateLimitResponse(rateResult, cors);
+    }
+
     const body = await req.json();
     const { cartItems, items: rawItems, orderId, shippingAddress, shippingZone, couponCode } = body;
 

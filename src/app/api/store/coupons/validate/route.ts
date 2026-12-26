@@ -1,9 +1,15 @@
 import { NextResponse } from 'next/server';
 import connectToDatabase from '@/lib/db';
 import Coupon from '@/models/Coupon';
+import { checkRateLimit, createRateLimitResponse, getClientIp } from '@/lib/ratelimit';
 
 export async function POST(req: Request) {
   try {
+    const rateResult = await checkRateLimit(`route:coupon:${getClientIp(req)}`, 'sensitive');
+    if (!rateResult.success) {
+      return createRateLimitResponse(rateResult);
+    }
+
     const { code, orderTotal } = await req.json();
 
     if (!code || orderTotal === undefined) {

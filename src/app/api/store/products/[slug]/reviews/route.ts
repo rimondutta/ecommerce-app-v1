@@ -5,6 +5,7 @@ import Review from '@/models/Review';
 import { getServerSession } from 'next-auth';
 import { authOptions } from '@/lib/auth';
 import { getBearerSession } from '@/lib/mobile-auth';
+import { checkRateLimit, createRateLimitResponse, getClientIp } from '@/lib/ratelimit';
 import { NextRequest } from 'next/server';
 
 // GET: Fetch reviews for a product
@@ -45,6 +46,11 @@ export async function POST(
   { params }: { params: Promise<{ slug: string }> }
 ) {
   try {
+    const rateResult = await checkRateLimit(`route:store_review:${getClientIp(req)}`, 'sensitive');
+    if (!rateResult.success) {
+      return createRateLimitResponse(rateResult);
+    }
+
     const session = (await getBearerSession(req)) || (await getServerSession(authOptions));
     if (!session || !session.user) {
       return NextResponse.json({ error: 'Authentication required' }, { status: 401 });

@@ -7,13 +7,20 @@ import { X, Eye, EyeOff, Loader2, CheckCircle2 } from "lucide-react";
 import { useUIStore, AuthModalMode } from "@/store/uiStore";
 
 export default function AuthModal() {
-  const { isAuthModalOpen, authModalMode, closeAuthModal, openAuthModal } = useUIStore();
+  const { isAuthModalOpen, authModalMode, closeAuthModal } = useUIStore();
   const router = useRouter();
 
   const [mode, setMode] = useState<AuthModalMode>(authModalMode || "signin");
+  const [wasOpen, setWasOpen] = useState(isAuthModalOpen);
+  const [prevStoreMode, setPrevStoreMode] = useState(authModalMode);
+  const [forgotStep, setForgotStep] = useState<"email" | "otp" | "password">("email");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [name, setName] = useState("");
+  const [otp, setOtp] = useState("");
+  const [resetToken, setResetToken] = useState("");
+  const [newPassword, setNewPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [agreedToPolicy, setAgreedToPolicy] = useState(true);
   const [loading, setLoading] = useState(false);
@@ -21,14 +28,21 @@ export default function AuthModal() {
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
 
-  // Sync mode with store when opened
-  useEffect(() => {
+  // Sync mode & reset transient state when modal opens or store mode changes
+  if (isAuthModalOpen !== wasOpen || authModalMode !== prevStoreMode) {
+    setWasOpen(isAuthModalOpen);
+    setPrevStoreMode(authModalMode);
     if (isAuthModalOpen) {
       setMode(authModalMode || "signin");
+      setForgotStep("email");
+      setOtp("");
+      setResetToken("");
+      setNewPassword("");
+      setConfirmPassword("");
       setError("");
       setSuccess("");
     }
-  }, [isAuthModalOpen, authModalMode]);
+  }
 
   // Lock body scroll when modal is open
   useEffect(() => {
@@ -110,7 +124,7 @@ export default function AuthModal() {
       const data = await res.json();
 
       if (!res.ok) {
-        throw new Error(data.message || "Registration failed");
+        throw new Error(data.error || data.message || "Registration failed");
       }
 
       setSuccess("Account created successfully! Signing you in...");
@@ -144,21 +158,101 @@ export default function AuthModal() {
     setError("");
     setSuccess("");
 
+    const normalizedEmail = email.trim().toLowerCase();
+
     try {
       const res = await fetch("/api/auth/forgot-password", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email: email.trim().toLowerCase() }),
+        body: JSON.stringify({ email: normalizedEmail }),
       });
 
       const data = await res.json();
       if (!res.ok) {
-        throw new Error(data.message || "Failed to send reset link");
+        throw new Error(data.error || data.message || "Failed to send reset code");
       }
 
-      setSuccess("If an account exists, a password reset link has been sent to your email.");
+      setEmail(normalizedEmail);
+      setOtp("");
+      setForgotStep("otp");
+      setSuccess("A 6-digit verification code has been sent to your email.");
     } catch (err: unknown) {
-      const message = err instanceof Error ? err.message : "Error sending reset link";
+      const message = err instanceof Error ? err.message : "Error sending reset code";
+      setError(message);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleVerifyResetOtp = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setLoading(true);
+    setError("");
+    setSuccess("");
+
+    const normalizedEmail = email.trim().toLowerCase();
+
+    try {
+      const res = await fetch("/api/auth/verify-reset-otp", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email: normalizedEmail, otp: otp.trim() }),
+      });
+
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.error || data.message || "Invalid or expired verification code");
+      }
+
+      setResetToken(data.resetToken);
+      setForgotStep("password");
+      setSuccess("Code verified! Please enter your new password.");
+    } catch (err: unknown) {
+      const message = err instanceof Error ? err.message : "Failed to verify code";
+      setError(message);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleResetPasswordSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError("");
+    setSuccess("");
+
+    if (newPassword.length < 8) {
+      setError("Password must be at least 8 characters.");
+      return;
+    }
+
+    if (newPassword !== confirmPassword) {
+      setError("Passwords do not match.");
+      return;
+    }
+
+    setLoading(true);
+
+    try {
+      const res = await fetch("/api/auth/reset-password", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ resetToken, newPassword }),
+      });
+
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.error || data.message || "Failed to update password");
+      }
+
+      setSuccess("Password updated successfully! You can now sign in.");
+      setForgotStep("email");
+      setOtp("");
+      setResetToken("");
+      setNewPassword("");
+      setConfirmPassword("");
+      setMode("signin");
+    } catch (err: unknown) {
+      const message = err instanceof Error ? err.message : "Failed to update password";
       setError(message);
     } finally {
       setLoading(false);
@@ -229,12 +323,22 @@ export default function AuthModal() {
           <h2 className="text-2xl sm:text-[28px] font-bold text-[#2A1810] tracking-tight">
             {mode === "signin" && "Sign In"}
             {mode === "signup" && "Create Account"}
-            {mode === "forgot" && "Reset Password"}
+            {mode === "forgot" &&
+              (forgotStep === "otp"
+                ? "Enter Reset Code"
+                : forgotStep === "password"
+                ? "Set New Password"
+                : "Reset Password")}
           </h2>
           <p className="text-sm text-[#78716C] mt-1 font-normal">
             {mode === "signin" && "Continue to access your dashboard"}
             {mode === "signup" && "Join us to manage orders and track shipments"}
-            {mode === "forgot" && "Enter your email to receive a password reset link"}
+            {mode === "forgot" &&
+              (forgotStep === "otp"
+                ? `Enter the 6-digit code sent to ${email}`
+                : forgotStep === "password"
+                ? "Choose a new strong password for your account"
+                : "Enter your email to receive a 6-digit verification code")}
           </p>
         </div>
 
@@ -338,6 +442,9 @@ export default function AuthModal() {
                   type="button"
                   onClick={() => {
                     setError("");
+                    setSuccess("");
+                    setForgotStep("email");
+                    setOtp("");
                     setMode("forgot");
                   }}
                   className="text-xs font-bold text-[#2A1810] underline underline-offset-2 hover:opacity-80 transition-opacity cursor-pointer"
@@ -520,7 +627,7 @@ export default function AuthModal() {
           </form>
         )}
 
-        {mode === "forgot" && (
+        {mode === "forgot" && forgotStep === "email" && (
           <form onSubmit={handleForgotPassword} className="space-y-4">
             <div>
               <label className="block text-xs font-bold text-[#2A1810] mb-1.5">Email</label>
@@ -537,16 +644,16 @@ export default function AuthModal() {
 
             <button
               type="submit"
-              disabled={loading}
+              disabled={loading || !email.trim()}
               className="w-full bg-[#2A1810] hover:bg-[#1E110A] text-white font-bold py-3.5 rounded-full text-sm sm:text-base shadow-sm hover:shadow transition-all flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed mt-2"
             >
               {loading ? (
                 <>
                   <Loader2 className="w-4 h-4 animate-spin" />
-                  <span>Sending...</span>
+                  <span>Sending Code...</span>
                 </>
               ) : (
-                "Send Reset Link"
+                "Send Reset Code"
               )}
             </button>
 
@@ -556,6 +663,7 @@ export default function AuthModal() {
                 type="button"
                 onClick={() => {
                   setError("");
+                  setSuccess("");
                   setMode("signin");
                 }}
                 className="font-bold text-[#2A1810] underline underline-offset-2 hover:opacity-80 transition-opacity cursor-pointer ml-1"
@@ -563,6 +671,136 @@ export default function AuthModal() {
                 Back to Sign In
               </button>
             </div>
+          </form>
+        )}
+
+        {mode === "forgot" && forgotStep === "otp" && (
+          <form onSubmit={handleVerifyResetOtp} className="space-y-4">
+            <div>
+              <div className="flex items-center justify-between mb-1.5">
+                <label className="block text-xs font-bold text-[#2A1810]">6-Digit Verification Code</label>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setError("");
+                    setSuccess("");
+                    setOtp("");
+                    setForgotStep("email");
+                  }}
+                  className="text-xs font-bold text-[#2A1810] underline underline-offset-2 hover:opacity-80 transition-opacity cursor-pointer"
+                >
+                  Change Email
+                </button>
+              </div>
+              <input
+                type="text"
+                inputMode="numeric"
+                autoComplete="one-time-code"
+                maxLength={6}
+                value={otp}
+                onChange={(e) => setOtp(e.target.value.replace(/\D/g, ""))}
+                placeholder="000000"
+                required
+                disabled={loading}
+                autoFocus
+                className="w-full bg-white text-[#2A1810] rounded-full border border-gray-200 hover:border-gray-300 focus:border-[#2A1810] focus:ring-1 focus:ring-[#2A1810] px-5 py-3 text-center tracking-[0.5em] text-lg font-mono outline-none transition-all"
+              />
+            </div>
+
+            <button
+              type="submit"
+              disabled={loading || otp.length !== 6}
+              className="w-full bg-[#2A1810] hover:bg-[#1E110A] text-white font-bold py-3.5 rounded-full text-sm sm:text-base shadow-sm hover:shadow transition-all flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed mt-2"
+            >
+              {loading ? (
+                <>
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                  <span>Verifying Code...</span>
+                </>
+              ) : (
+                "Verify Code"
+              )}
+            </button>
+
+            <div className="pt-2 flex items-center justify-between text-xs sm:text-sm text-[#78716C]">
+              <button
+                type="button"
+                disabled={loading}
+                onClick={handleForgotPassword}
+                className="font-bold text-[#2A1810] underline underline-offset-2 hover:opacity-80 transition-opacity cursor-pointer disabled:opacity-50"
+              >
+                Resend Code
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setError("");
+                  setSuccess("");
+                  setForgotStep("email");
+                  setMode("signin");
+                }}
+                className="font-bold text-[#2A1810] underline underline-offset-2 hover:opacity-80 transition-opacity cursor-pointer"
+              >
+                Back to Sign In
+              </button>
+            </div>
+          </form>
+        )}
+
+        {mode === "forgot" && forgotStep === "password" && (
+          <form onSubmit={handleResetPasswordSubmit} className="space-y-4">
+            <div>
+              <label className="block text-xs font-bold text-[#2A1810] mb-1.5">New Password</label>
+              <div className="relative">
+                <input
+                  type={showPassword ? "text" : "password"}
+                  value={newPassword}
+                  onChange={(e) => setNewPassword(e.target.value)}
+                  placeholder="At least 8 characters"
+                  minLength={8}
+                  required
+                  disabled={loading}
+                  className="w-full bg-white text-[#2A1810] placeholder:text-[#A8A29E] text-sm rounded-full border border-gray-200 hover:border-gray-300 focus:border-[#2A1810] focus:ring-1 focus:ring-[#2A1810] px-5 py-3 pr-11 outline-none transition-all"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowPassword(!showPassword)}
+                  className="absolute right-4 top-1/2 -translate-y-1/2 text-gray-400 hover:text-[#2A1810] transition-colors p-1 cursor-pointer"
+                  aria-label={showPassword ? "Hide password" : "Show password"}
+                >
+                  {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                </button>
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold text-[#2A1810] mb-1.5">Confirm Password</label>
+              <input
+                type={showPassword ? "text" : "password"}
+                value={confirmPassword}
+                onChange={(e) => setConfirmPassword(e.target.value)}
+                placeholder="Confirm new password"
+                minLength={8}
+                required
+                disabled={loading}
+                className="w-full bg-white text-[#2A1810] placeholder:text-[#A8A29E] text-sm rounded-full border border-gray-200 hover:border-gray-300 focus:border-[#2A1810] focus:ring-1 focus:ring-[#2A1810] px-5 py-3 outline-none transition-all"
+              />
+            </div>
+
+            <button
+              type="submit"
+              disabled={loading || !newPassword || !confirmPassword}
+              className="w-full bg-[#2A1810] hover:bg-[#1E110A] text-white font-bold py-3.5 rounded-full text-sm sm:text-base shadow-sm hover:shadow transition-all flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed mt-2"
+            >
+              {loading ? (
+                <>
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                  <span>Updating Password...</span>
+                </>
+              ) : (
+                "Update Password"
+              )}
+            </button>
           </form>
         )}
       </div>

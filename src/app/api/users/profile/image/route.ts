@@ -6,6 +6,7 @@ import { validateImageBuffer } from '@/lib/imageValidator';
 import { getCorsHeaders, handleCorsPreflight } from '@/lib/cors';
 import { logger } from '@/lib/logger';
 import { resolveUserSession } from '@/lib/resolve-user-session';
+import { checkRateLimit, createRateLimitResponse } from '@/lib/ratelimit';
 
 export async function POST(req: NextRequest) {
   const cors = getCorsHeaders(req, 'POST, OPTIONS');
@@ -13,6 +14,11 @@ export async function POST(req: NextRequest) {
     const session = await resolveUserSession(req);
     if (!session) {
       return NextResponse.json({ success: false, error: 'Unauthorized' }, { status: 401, headers: cors });
+    }
+
+    const rateResult = await checkRateLimit(`route:profile_upload:${session.id}`, 'upload');
+    if (!rateResult.success) {
+      return createRateLimitResponse(rateResult, cors);
     }
 
     const body = await req.json();

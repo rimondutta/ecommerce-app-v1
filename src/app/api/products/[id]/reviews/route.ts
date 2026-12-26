@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import connectToDatabase from '@/lib/db';
 import Product from '@/models/Product';
 import { revalidatePath } from 'next/cache';
+import { checkRateLimit, createRateLimitResponse, getClientIp } from '@/lib/ratelimit';
 
 const CORS_HEADERS = {
   'Access-Control-Allow-Origin': '*',
@@ -18,6 +19,11 @@ export async function POST(
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
+    const rateResult = await checkRateLimit(`route:review:${getClientIp(req)}`, 'sensitive');
+    if (!rateResult.success) {
+      return createRateLimitResponse(rateResult, CORS_HEADERS);
+    }
+
     const { id } = await params;
     const body = await req.json();
     const { rating, title, text, name } = body;

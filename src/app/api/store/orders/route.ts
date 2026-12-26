@@ -1,20 +1,14 @@
 import { NextResponse } from 'next/server';
-import { isRateLimited } from '@/lib/ratelimit';
+import { checkRateLimit, createRateLimitResponse, getClientIp } from '@/lib/ratelimit';
 import { createStoreOrder } from '@/lib/orderService';
 
 export async function POST(req: Request) {
   try {
     // ── Distributed Rate Limiting ──
-    const forwarded = req.headers.get('x-forwarded-for');
-    const ip = forwarded?.split(',')[0]?.trim() || 'unknown';
-    
-    // Uses Upstash Redis (or bypasses if local config missing)
-    const rateLimited = await isRateLimited(ip);
-    if (rateLimited) {
-      return NextResponse.json(
-        { error: 'Too many requests. Please try again later.' },
-        { status: 429 }
-      );
+    const ip = getClientIp(req);
+    const rateResult = await checkRateLimit(`route:store_order:${ip}`, 'order');
+    if (!rateResult.success) {
+      return createRateLimitResponse(rateResult);
     }
 
     const body = await req.json();
