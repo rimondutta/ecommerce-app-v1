@@ -5,6 +5,7 @@ import Image from 'next/image';
 import { notFound } from 'next/navigation';
 import Link from 'next/link';
 import { ChevronLeft, ChevronRight } from "lucide-react";
+import { sanitizeEditorialHtml } from '@/lib/sanitizeHtml';
 
 
 interface BlogPostDoc {
@@ -90,9 +91,7 @@ const SingleBlogPage = async ({
         <div
           className="prose prose-lg md:prose-xl max-w-none prose-p:font-body prose-p:font-light prose-p:text-zinc-700 prose-p:leading-relaxed prose-headings:font-serif prose-headings:font-light prose-headings:text-black prose-a:text-[#043224] prose-a:underline prose-li:font-body prose-li:font-light prose-li:text-zinc-700 prose-h1:text-5xl prose-h1:mt-16 prose-h1:mb-8 prose-h2:text-4xl prose-h2:mt-14 prose-h2:mb-6 prose-h3:text-3xl prose-h3:mt-12 prose-h3:mb-5 prose-h4:text-2xl prose-h4:mt-10 prose-h4:mb-4 prose-blockquote:border-l-4 prose-blockquote:border-black/20 prose-blockquote:pl-6 prose-blockquote:italic prose-blockquote:text-zinc-500 prose-hr:border-black/10 prose-hr:my-12"
           dangerouslySetInnerHTML={{
-            __html: (post.content || "")
-              .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, "")
-              .replace(/\son[a-z]+\s*=/gi, " data-removed-handler="),
+            __html: sanitizeEditorialHtml(post.content || ""),
           }}
         />
 

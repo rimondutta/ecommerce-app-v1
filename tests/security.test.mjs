@@ -286,3 +286,51 @@ test('Rate Limiting: Multi-tier enforcement, headers, IP extraction & proxy cove
     assert.match(forgotPageSrc, /\/api\/auth\/reset-password/);
   });
 });
+
+test('Security: Editorial HTML Sanitizer blocks XSS & multi-char bypasses while preserving safe markup', async (t) => {
+  const { sanitizeEditorialHtml } = await import('../src/lib/sanitizeHtml.ts');
+
+  await t.test('strips script tags including nested and malformed closing variants', () => {
+    const nested =
+      '<p>Hello</p><sc<script></script>ript>alert(1)</script><script >fetch("/x")</script >';
+    const clean = sanitizeEditorialHtml(nested);
+    assert.equal(clean.toLowerCase().includes('<script'), false);
+    assert.equal(clean.toLowerCase().includes('</script'), false);
+    assert.equal(clean.includes('fetch('), false);
+    assert.equal(clean.includes('ript>'), false);
+    assert.match(clean, /<p>Hello<\/p>/);
+  });
+
+  await t.test('strips event handlers, svg/iframe payloads, and dangerous href/src protocols', () => {
+    const dirty =
+      '<img src="x" onerror="alert(1)" /><svg onload="alert(2)"></svg><iframe src="https://evil.test"></iframe>' +
+      '<a href="javascript:alert(3)" onclick="steal()">Click</a>' +
+      '<a href="https://toyhourse.shop/products" target="_blank">Safe</a>' +
+      '<h2><strong>Title</strong></h2>';
+    const clean = sanitizeEditorialHtml(dirty);
+    assert.equal(/onerror|onload|onclick/i.test(clean), false);
+    assert.equal(/<svg|<iframe/i.test(clean), false);
+    assert.equal(/javascript:/i.test(clean), false);
+    assert.match(clean, /<h2><strong>Title<\/strong><\/h2>/);
+    assert.match(clean, /href="https:\/\/toyhourse\.shop\/products"/);
+    assert.match(clean, /rel="noopener noreferrer"/);
+  });
+});
+
+test('Security: Test helper setByPath/getByPath block prototype pollution paths', async () => {
+  const { getByPath, setByPath } = await import('./mcp/helpers.mjs');
+  const target = { safe: { value: 1 } };
+
+  setByPath(target, '__proto__.polluted', true);
+  setByPath(target, 'constructor.prototype.polluted', true);
+  setByPath(target, 'safe.prototype.polluted', true);
+
+  assert.equal(({}).polluted, undefined);
+  assert.equal(Object.prototype.polluted, undefined);
+  assert.equal(getByPath(target, '__proto__'), undefined);
+  assert.equal(getByPath(target, 'constructor'), undefined);
+  assert.equal(getByPath(target, 'safe.value'), 1);
+
+  setByPath(target, 'safe.nested', 'ok');
+  assert.equal(getByPath(target, 'safe.nested'), 'ok');
+});

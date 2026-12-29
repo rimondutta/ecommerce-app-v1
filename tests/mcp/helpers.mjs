@@ -95,11 +95,15 @@ function toComparable(v) {
   return v;
 }
 
+const UNSAFE_OBJECT_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
 function getByPath(obj, keyPath) {
   const parts = keyPath.split('.');
   let cur = obj;
   for (const p of parts) {
+    if (UNSAFE_OBJECT_KEYS.has(p)) return undefined;
     if (cur === null || cur === undefined || typeof cur !== 'object') return undefined;
+    if (!Object.hasOwn(cur, p)) return undefined;
     cur = cur[p];
   }
   return cur;
@@ -107,13 +111,21 @@ function getByPath(obj, keyPath) {
 
 function setByPath(obj, keyPath, value) {
   const parts = keyPath.split('.');
+  if (parts.some((p) => UNSAFE_OBJECT_KEYS.has(p))) {
+    return;
+  }
   let cur = obj;
   for (let i = 0; i < parts.length - 1; i++) {
     const k = parts[i];
-    if (!cur[k] || typeof cur[k] !== 'object') cur[k] = {};
+    if (!Object.hasOwn(cur, k) || !cur[k] || typeof cur[k] !== 'object') {
+      cur[k] = {};
+    }
     cur = cur[k];
   }
-  cur[parts[parts.length - 1]] = value;
+  const leaf = parts[parts.length - 1];
+  if (!UNSAFE_OBJECT_KEYS.has(leaf)) {
+    cur[leaf] = value;
+  }
 }
 
 function matchesCondition(actual, cond) {
@@ -1120,3 +1132,5 @@ export async function callToolViaMcp(toolName, args, token) {
     data,
   };
 }
+
+export { getByPath, setByPath };
