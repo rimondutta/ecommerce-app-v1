@@ -253,5 +253,76 @@ async function connectToDatabase(): Promise<typeof mongoose> {
   return await cacheConnectionPromise(connectionPromise);
 }
 
+/**
+ * Executes a callback inside a real MongoDB multi-document transaction when
+ * connected to a Replica Set / mongos, with automatic retry on transient
+ * WriteConflict (112) errors and clean fallback to non-transactional execution
+ * only when running on standalone MongoDB or unit-test in-memory mocks.
+ */
+export async function runMongoTransaction<T>(
+  work: (session: mongoose.ClientSession | null) => Promise<T>
+): Promise<T> {
+  const maxAttempts = 3;
+
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    let session: mongoose.ClientSession | null = null;
+    try {
+      session =
+        typeof mongoose.startSession === 'function'
+          ? await mongoose.startSession()
+          : null;
+    } catch {
+      session = null;
+    }
+
+    if (!session) {
+      return await work(null);
+    }
+
+    let started = false;
+    try {
+      session.startTransaction();
+      started = true;
+      const result = await work(session);
+      await session.commitTransaction();
+      return result;
+    } catch (err: unknown) {
+      if (started) {
+        await session.abortTransaction().catch(() => undefined);
+      }
+
+      const code = (err as { code?: number })?.code;
+      const msg = err instanceof Error ? err.message : String(err);
+      const isNoReplicaSet =
+        msg.includes('Transaction numbers are only allowed') ||
+        msg.includes('replica set') ||
+        msg.includes('ClientSession') ||
+        msg.includes('not yet connected') ||
+        msg.includes('Topology is closed');
+
+      if (isNoReplicaSet) {
+        return await work(null);
+      }
+
+      const hasTransientLabel =
+        typeof (err as { hasErrorLabel?: (l: string) => boolean })?.hasErrorLabel ===
+          'function' &&
+        (err as { hasErrorLabel: (l: string) => boolean }).hasErrorLabel(
+          'TransientTransactionError'
+        );
+
+      if ((hasTransientLabel || code === 112) && attempt < maxAttempts) {
+        continue;
+      }
+
+      throw err;
+    } finally {
+      await session.endSession().catch(() => undefined);
+    }
+  }
+
+  return await work(null);
+}
+
 export default connectToDatabase;
 export { connectToDatabase };

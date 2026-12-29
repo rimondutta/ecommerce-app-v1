@@ -6,7 +6,12 @@ import { authOptions } from '@/lib/auth';
 import connectToDatabase from '@/lib/db';
 import User from '@/models/User';
 import AuditLog from '@/models/AuditLog';
-import type { McpServerTarget } from '@/lib/mcp/context';
+import {
+  ADMIN_MCP_SCOPES,
+  ALL_MCP_SCOPES,
+  CUSTOMER_SCOPES,
+  type McpServerTarget,
+} from '@/lib/mcp/context';
 import {
   createAuthorizationCode,
   exchangeAuthorizationCode,
@@ -72,7 +77,10 @@ const AuthorizeQuerySchema = z.object({
   response_type: z.literal('code'),
   client_id: z.string().trim().min(4).max(512),
   redirect_uri: z.string().url(),
-  code_challenge: z.string().trim().min(43).max(128),
+  code_challenge: z
+    .string()
+    .trim()
+    .regex(/^[A-Za-z0-9_-]{43,128}$/, 'Valid PKCE S256 code_challenge is required.'),
   code_challenge_method: z.literal('S256').default('S256'),
   state: z.string().max(2048).optional(),
   scope: z.string().max(500).optional(),
@@ -115,7 +123,16 @@ async function parseFormOrJsonBody(req: Request): Promise<Record<string, string>
     return out;
   }
   const json = await req.json().catch(() => ({}));
-  return typeof json === 'object' && json !== null ? (json as Record<string, string>) : {};
+  if (typeof json !== 'object' || json === null || Array.isArray(json)) {
+    return {};
+  }
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(json as Record<string, unknown>)) {
+    if (typeof v === 'string') {
+      out[k] = v;
+    }
+  }
+  return out;
 }
 
 export function handleProtectedResourceMetadata(req: Request, target: McpServerTarget) {
@@ -283,13 +300,32 @@ export async function handleOAuthAuthorizePost(req: Request, target: McpServerTa
 
     await connectToDatabase();
     const liveUser = (await User.findById(session.user.id)
-      .select('role email')
-      .lean()) as { role?: string; email?: string } | null;
+      .select('role email isDisabled')
+      .lean()) as { role?: string; email?: string; isDisabled?: boolean } | null;
 
     if (!liveUser || !liveUser.email) {
       return NextResponse.json(
         { error: 'unauthorized', error_description: 'User account not found.' },
         { status: 401 }
+      );
+    }
+
+    if (liveUser.isDisabled) {
+      await AuditLog.create({
+        category: 'auth',
+        action: 'mcp_oauth_disabled_user_attempt',
+        actorId: session.user.id,
+        actorRole: liveUser.role || 'customer',
+        targetType: 'OAuthAuthorization',
+        targetId: parsed.data.client_id,
+        newValue: { target, ip },
+        reason: 'Disabled account attempted OAuth authorization',
+        source: `mcp_${target}_oauth`,
+      }).catch(() => undefined);
+
+      return NextResponse.json(
+        { error: 'access_denied', error_description: 'This account has been disabled.' },
+        { status: 403 }
       );
     }
 
@@ -319,18 +355,86 @@ export async function handleOAuthAuthorizePost(req: Request, target: McpServerTa
       );
     }
 
-    // Strict isolation for Customer MCP: Admin scopes are NEVER admitted
-    if (target === 'legacy') {
-      const requestedScopeTokens = (parsed.data.scope || '').trim().split(/\s+/).filter(Boolean);
-      if ((approveAdmin || requestedScopeTokens.includes('mcp:admin')) && !isPrivilegedUser) {
-        return NextResponse.json(
-          {
-            error: 'invalid_scope',
-            error_description: 'Only verified administrators can receive mcp:admin access.',
-          },
-          { status: 403 }
-        );
-      }
+    // Strict isolation for Customer & Legacy MCP: explicitly reject any attempt
+    // to request admin scopes by a customer (or any admin scope on Customer MCP),
+    // and reject unknown scopes outside the server target's allowlist.
+    const requestedScopeTokens = (parsed.data.scope || '').trim().split(/\s+/).filter(Boolean);
+    const requestsAdminScope =
+      approveAdmin ||
+      requestedScopeTokens.some((s) => s === 'mcp:admin' || s.startsWith('mcp:admin:'));
+
+    if (target === 'customer' && requestsAdminScope) {
+      await AuditLog.create({
+        category: 'auth',
+        action: 'mcp_customer_admin_escalation_attempt',
+        actorId: session.user.id,
+        actorRole: liveUser.role || 'customer',
+        targetType: 'OAuthAuthorization',
+        targetId: parsed.data.client_id,
+        newValue: { target, requestedScopes: requestedScopeTokens, ip },
+        reason: 'Caller attempted to request mcp:admin scopes via Customer MCP OAuth endpoint',
+        source: 'mcp_customer_oauth',
+      }).catch(() => undefined);
+
+      return NextResponse.json(
+        {
+          error: 'invalid_scope',
+          error_description: 'Customer MCP cannot issue mcp:admin scopes.',
+        },
+        { status: 403 }
+      );
+    }
+
+    if (target === 'legacy' && requestsAdminScope && !isPrivilegedUser) {
+      await AuditLog.create({
+        category: 'auth',
+        action: 'mcp_legacy_admin_escalation_attempt',
+        actorId: session.user.id,
+        actorRole: liveUser.role || 'customer',
+        targetType: 'OAuthAuthorization',
+        targetId: parsed.data.client_id,
+        newValue: { target, requestedScopes: requestedScopeTokens, ip },
+        reason: 'Non-admin user attempted to request mcp:admin scopes via Legacy MCP OAuth endpoint',
+        source: 'mcp_legacy_oauth',
+      }).catch(() => undefined);
+
+      return NextResponse.json(
+        {
+          error: 'invalid_scope',
+          error_description: 'Only verified administrators can receive mcp:admin access.',
+        },
+        { status: 403 }
+      );
+    }
+
+    const allowedScopeSet = new Set<string>(
+      target === 'admin'
+        ? ADMIN_MCP_SCOPES
+        : target === 'customer'
+        ? CUSTOMER_SCOPES
+        : ALL_MCP_SCOPES
+    );
+    const unknownScopes = requestedScopeTokens.filter((s) => !allowedScopeSet.has(s));
+    if (unknownScopes.length > 0) {
+      await AuditLog.create({
+        category: 'auth',
+        action: 'mcp_oauth_unknown_scope_rejected',
+        actorId: session.user.id,
+        actorRole: liveUser.role || 'customer',
+        targetType: 'OAuthAuthorization',
+        targetId: parsed.data.client_id,
+        newValue: { target, unknownScopes, ip },
+        reason: 'Unknown or unpermitted OAuth scopes requested',
+        source: `mcp_${target}_oauth`,
+      }).catch(() => undefined);
+
+      return NextResponse.json(
+        {
+          error: 'invalid_scope',
+          error_description: `Unsupported scope(s) for this MCP server: ${unknownScopes.join(', ')}`,
+        },
+        { status: 400 }
+      );
     }
 
     const allowAdminScopes =
@@ -464,6 +568,21 @@ export async function handleOAuthTokenPost(req: Request, target: McpServerTarget
     const code = err instanceof Error ? err.message : 'invalid_grant';
     const allowedCodes = new Set(['invalid_client', 'invalid_grant', 'invalid_target']);
     const oauthErr = allowedCodes.has(code) ? code : 'invalid_grant';
+    await connectToDatabase()
+      .then(() =>
+        AuditLog.create({
+          category: 'auth',
+          action: 'mcp_oauth_token_exchange_failed',
+          actorId: 'oauth_client',
+          actorRole: 'system',
+          targetType: 'OAuthTokenEndpoint',
+          targetId: target,
+          newValue: { error: oauthErr },
+          reason: `OAuth token endpoint rejected request: ${oauthErr}`,
+          source: `mcp_${target}_oauth`,
+        })
+      )
+      .catch(() => undefined);
     return NextResponse.json(
       { error: oauthErr },
       {

@@ -43,7 +43,7 @@ export const authOptions: NextAuthOptions = {
           ],
         }).select('+password');
 
-        if (!user) {
+        if (!user || user.isDisabled) {
           throw new Error('Invalid credentials');
         }
 
@@ -88,6 +88,10 @@ export const authOptions: NextAuthOptions = {
             },
             { upsert: true, new: true }
           );
+          // Reject disabled accounts cleanly
+          if (dbUser.isDisabled) {
+            return false;
+          }
           // Attach DB fields so jwt callback can access them
           user.id = dbUser._id.toString();
           user.role = dbUser.role;

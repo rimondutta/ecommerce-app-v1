@@ -41,6 +41,15 @@ const UserSchema = new mongoose.Schema(
       type: Boolean,
       default: true,
     },
+    isDisabled: {
+      type: Boolean,
+      default: false,
+    },
+    disabledAt: {
+      type: Date,
+      default: null,
+      select: false,
+    },
     image: {
       type: String,
     },
@@ -65,8 +74,9 @@ const UserSchema = new mongoose.Schema(
     inviteTokenHash: { type: String, select: false },
     inviteTokenExpiresAt: { type: Date, select: false },
     // ──────────────────────────────────────────────────────
-    // ── MCP Token Revocation Watermark ─────────────────────
+    // ── MCP Token Revocation Watermark & Monotonic Version ──
     mcpTokensInvalidBefore: { type: Date, default: null, select: false },
+    mcpTokenVersion: { type: Number, default: 0, select: false },
     // ──────────────────────────────────────────────────────
     addresses: {
       type: [AddressSchema],

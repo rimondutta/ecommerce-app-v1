@@ -1,15 +1,16 @@
 import { NextResponse } from 'next/server';
 import connectToDatabase from '@/lib/db';
+import Category from '@/models/Category';
 import Product from '@/models/Product';
-import { getServerSession } from 'next-auth';
-import { authOptions } from '@/lib/auth';
-import { getBearerSession } from '@/lib/mobile-auth';
+import { requireActiveStaffSession } from '@/lib/admin-auth';
+import { getCorsHeaders, handleCorsPreflight } from '@/lib/cors';
 import { touchProductsTimestamp } from '@/lib/lastUpdated';
+import { invalidateCache } from '@/lib/cache';
 import { NextRequest } from 'next/server';
 
-const CORS_HEADERS = {
+const PUBLIC_GET_CORS_HEADERS = {
   'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+  'Access-Control-Allow-Methods': 'GET, OPTIONS',
   'Access-Control-Allow-Headers': 'Content-Type, Authorization',
 };
 
@@ -78,46 +79,27 @@ export async function GET(req: NextRequest) {
     // Wrap the entire data fetching block in Redis cache (60s TTL)
     const { withCache } = await import('@/lib/cache');
     const { products, total } = await withCache(cacheKey, 60, async () => {
-      // If filtering by category slug, resolve via aggregation (single DB round-trip)
+      // Resolve category slug once so product lookup uses { isPublished: 1, category: 1 } index
       if (categorySlug) {
-        const pipeline: import("mongoose").PipelineStage[] = [
-          {
-            $lookup: {
-              from: 'categories',
-              localField: 'category',
-              foreignField: '_id',
-              as: 'category',
-            },
-          },
-          { $unwind: { path: '$category', preserveNullAndEmptyArrays: true } },
-          {
-            $match: {
-              ...filter,
-              'category.slug': categorySlug,
-            },
-          },
-          { $sort: sortObj },
-        ];
-
-        // Count before pagination
-        const countPipeline = [...pipeline, { $count: 'total' }];
-        const [countResult] = await Product.aggregate(countPipeline);
-        const total = countResult?.total ?? 0;
-
-        // Apply pagination
-        pipeline.push({ $skip: skip }, { $limit: limit });
-        // Populate variation data
-        pipeline.push({
-          $lookup: {
-            from: 'variationtypes',
-            localField: 'variationTypes',
-            foreignField: '_id',
-            as: 'variationTypes',
-          },
-        });
-
-        const products = await Product.aggregate(pipeline);
-        return { products, total };
+        const cat = (await Category.findOne({ slug: categorySlug }).select('_id').lean()) as {
+          _id: unknown;
+        } | null;
+        if (!cat) {
+          return { products: [], total: 0 };
+        }
+        const catFilter = { ...filter, category: cat._id };
+        const [catProducts, catTotal] = await Promise.all([
+          Product.find(catFilter)
+            .populate('category', 'name slug image')
+            .populate('variationTypes')
+            .select('-__v')
+            .sort(sortObj)
+            .skip(skip)
+            .limit(limit)
+            .lean(),
+          Product.countDocuments(catFilter),
+        ]);
+        return { products: catProducts, total: catTotal };
       }
 
       // Standard query path (no category filter)
@@ -142,13 +124,13 @@ export async function GET(req: NextRequest) {
         data: products,
         meta: { page, limit, total, totalPages: Math.ceil(total / limit) },
       },
-      { headers: { ...CORS_HEADERS, 'Cache-Control': 'public, s-maxage=30, stale-while-revalidate=120' } }
+      { headers: { ...PUBLIC_GET_CORS_HEADERS, 'Cache-Control': 'public, s-maxage=30, stale-while-revalidate=120' } }
     );
   } catch (error: unknown) {
     console.error('[GET /api/products]', error);
     return NextResponse.json(
       { success: false, error: 'Internal Server Error' },
-      { status: 500, headers: CORS_HEADERS }
+      { status: 500, headers: PUBLIC_GET_CORS_HEADERS }
     );
   }
 }
@@ -158,18 +140,14 @@ export async function GET(req: NextRequest) {
 // Auth: NextAuth session (web) OR Bearer JWT (mobile admin)
 // ─────────────────────────────────────────────────────────────
 export async function POST(req: NextRequest) {
+  const cors = getCorsHeaders(req, 'GET, POST, OPTIONS');
   try {
-    // Accept both NextAuth session (web admin) and Bearer JWT (mobile admin)
-    const session =
-      (await getBearerSession(req)) ??
-      (await getServerSession(authOptions));
-
-    if (!session || !['admin', 'manager'].includes(session.user.role)) {
-      return NextResponse.json(
-        { success: false, error: 'Unauthorized' },
-        { status: 401, headers: CORS_HEADERS }
-      );
-    }
+    const auth = await requireActiveStaffSession({
+      req,
+      allowMobileBearer: true,
+      corsHeaders: cors,
+    });
+    if (!auth.ok) return auth.response;
 
     const data = await req.json();
 
@@ -204,26 +182,27 @@ export async function POST(req: NextRequest) {
 
     // Bump the last-updated timestamp so mobile apps detect the change
     await touchProductsTimestamp();
+    await invalidateCache('products:*', 'product:*', 'home:*', 'api:products:*');
 
     return NextResponse.json(
       { success: true, data: product },
-      { status: 201, headers: CORS_HEADERS }
+      { status: 201, headers: cors }
     );
   } catch (error: unknown) {
     if ((error as { code?: number })?.code === 11000) {
       return NextResponse.json(
         { success: false, error: 'Product with this slug already exists' },
-        { status: 400, headers: CORS_HEADERS }
+        { status: 400, headers: cors }
       );
     }
     return NextResponse.json(
       { success: false, error: error instanceof Error ? (error as Error).message : String(error) },
-      { status: 500, headers: CORS_HEADERS }
+      { status: 500, headers: cors }
     );
   }
 }
 
 // Handle CORS preflight
-export async function OPTIONS() {
-  return new NextResponse(null, { status: 200, headers: CORS_HEADERS });
+export async function OPTIONS(req: NextRequest) {
+  return handleCorsPreflight(req, 'GET, POST, OPTIONS');
 }

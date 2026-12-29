@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import dns from 'node:dns/promises';
+import https from 'node:https';
 import net from 'node:net';
 import mongoose from 'mongoose';
 import * as z from 'zod/v4';
@@ -60,13 +61,42 @@ function resolveCloudinaryCredentials(): {
   return { cloudName, apiKey, apiSecret };
 }
 
+export interface VerifiedRemoteAddress {
+  address: string;
+  family: 4 | 6;
+}
+
+export type DnsLookupFn = (
+  hostname: string
+) => Promise<Array<{ address: string; family?: number }>>;
+
+export interface PinnedRemoteFetchResult {
+  statusCode: number;
+  contentType: string;
+  contentLength: number;
+  buffer: Buffer;
+  pinnedIp: string;
+}
+
+export type PinnedTransportFn = (opts: {
+  url: URL;
+  pinnedIp: string;
+  family: 4 | 6;
+  timeoutMs: number;
+  maxBytes: number;
+}) => Promise<PinnedRemoteFetchResult>;
+
+const defaultDnsLookup: DnsLookupFn = (hostname: string) =>
+  dns.lookup(hostname, { all: true });
+
 /**
- * Validates that an image URL is safe to fetch server-side (SSRF protection) or attach.
+ * Validates that an image URL is safe to fetch server-side (SSRF protection) or attach,
+ * returning the verified URL and validated public IP addresses to pin subsequent sockets.
  */
-export async function assertSafeRemoteImageUrl(
+export async function resolveSafeRemoteImageUrl(
   rawUrl: string,
-  options?: { verifyDns?: boolean }
-): Promise<URL> {
+  options?: { verifyDns?: boolean; dnsLookup?: DnsLookupFn }
+): Promise<{ url: URL; addresses: VerifiedRemoteAddress[] }> {
   let parsed: URL;
   try {
     parsed = new URL(rawUrl.trim());
@@ -95,70 +125,276 @@ export async function assertSafeRemoteImageUrl(
     throw new McpDomainError('INVALID_INPUT', 'Private or internal image hosts are forbidden.', 400);
   }
 
-  if (net.isIP(hostname) && isPrivateOrReservedIp(hostname)) {
-    throw new McpDomainError('INVALID_INPUT', 'Private IP image URLs are forbidden.', 400);
+  const ipVersion = net.isIP(hostname);
+  if (ipVersion) {
+    if (isPrivateOrReservedIp(hostname)) {
+      throw new McpDomainError('INVALID_INPUT', 'Private IP image URLs are forbidden.', 400);
+    }
+    return {
+      url: parsed,
+      addresses: [{ address: hostname, family: ipVersion === 6 ? 6 : 4 }],
+    };
   }
 
   if (options?.verifyDns !== false) {
-    let addresses: Array<{ address: string }>;
+    const lookupFn = options?.dnsLookup || defaultDnsLookup;
+    let rawAddresses: Array<{ address: string; family?: number }>;
     try {
-      addresses = await dns.lookup(hostname, { all: true });
+      rawAddresses = await lookupFn(hostname);
     } catch {
       throw new McpDomainError('INVALID_INPUT', 'Unable to resolve remote image hostname.', 400);
     }
-    if (!addresses.length || addresses.some((entry) => isPrivateOrReservedIp(entry.address))) {
+    if (!rawAddresses.length || rawAddresses.some((entry) => isPrivateOrReservedIp(entry.address))) {
       throw new McpDomainError(
         'INVALID_INPUT',
         'Image host resolves to a restricted private or reserved network address.',
         400
       );
     }
+    const verified: VerifiedRemoteAddress[] = rawAddresses.map((entry) => ({
+      address: entry.address,
+      family: entry.family === 6 || net.isIPv6(entry.address) ? 6 : 4,
+    }));
+    return { url: parsed, addresses: verified };
   }
 
-  return parsed;
+  return { url: parsed, addresses: [] };
 }
 
 /**
- * Fetches an external HTTPS image safely with byte caps and magic-byte validation.
+ * Validates that an image URL is safe to fetch server-side (SSRF protection) or attach.
  */
-export async function fetchAndValidateRemoteImage(rawUrl: string): Promise<{
+export async function assertSafeRemoteImageUrl(
+  rawUrl: string,
+  options?: { verifyDns?: boolean; dnsLookup?: DnsLookupFn }
+): Promise<URL> {
+  const { url } = await resolveSafeRemoteImageUrl(rawUrl, options);
+  return url;
+}
+
+const DISALLOWED_IMAGE_CONTENT_TYPES = ['svg', 'xml', 'html', 'javascript'];
+
+/**
+ * Executes a strict TLS HTTPS GET pinned directly to the pre-validated IP address
+ * with SNI & certificate hostname verification preserved, no redirects, and
+ * incremental byte-cap enforcement to prevent DNS rebinding and memory abuse.
+ */
+export function executePinnedHttpsGet(opts: {
+  url: URL;
+  pinnedIp: string;
+  family: 4 | 6;
+  timeoutMs: number;
+  maxBytes: number;
+}): Promise<PinnedRemoteFetchResult> {
+  const { url, pinnedIp, family, timeoutMs, maxBytes } = opts;
+
+  if (isPrivateOrReservedIp(pinnedIp)) {
+    return Promise.reject(
+      new McpDomainError('INVALID_INPUT', 'Pinned IP resolved to private or reserved range.', 400)
+    );
+  }
+
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    const finishError = (err: McpDomainError) => {
+      if (settled) return;
+      settled = true;
+      reject(err);
+    };
+
+    const req = https.request(
+      {
+        protocol: 'https:',
+        hostname: url.hostname,
+        port: 443,
+        path: `${url.pathname}${url.search}`,
+        method: 'GET',
+        servername: net.isIP(url.hostname) ? undefined : url.hostname,
+        rejectUnauthorized: true,
+        headers: {
+          Host: url.host,
+          Accept: 'image/avif,image/webp,image/png,image/jpeg,image/*',
+          'User-Agent': 'ToyHourse-ImageFetcher/1.0',
+        },
+        lookup: (_hostname, lookupOpts, cb) => {
+          // Always return the previously validated public IP — eliminates TOCTOU DNS rebinding
+          if (typeof lookupOpts === 'object' && lookupOpts?.all) {
+            cb(null, [{ address: pinnedIp, family }]);
+            return;
+          }
+          cb(null, pinnedIp, family);
+        },
+      },
+      (res) => {
+        const statusCode = res.statusCode ?? 0;
+
+        if (statusCode >= 300 && statusCode < 400) {
+          res.destroy();
+          req.destroy();
+          finishError(
+            new McpDomainError('INVALID_INPUT', 'HTTP redirects are forbidden for remote image imports.', 400)
+          );
+          return;
+        }
+
+        if (statusCode < 200 || statusCode >= 300) {
+          res.destroy();
+          req.destroy();
+          finishError(
+            new McpDomainError('INVALID_INPUT', `Remote image server returned HTTP ${statusCode}.`, 400)
+          );
+          return;
+        }
+
+        const contentType = String(res.headers['content-type'] || '').toLowerCase();
+        if (DISALLOWED_IMAGE_CONTENT_TYPES.some((bad) => contentType.includes(bad))) {
+          res.destroy();
+          req.destroy();
+          finishError(
+            new McpDomainError(
+              'INVALID_INPUT',
+              'Remote response content type is not an allowed raster image.',
+              400
+            )
+          );
+          return;
+        }
+
+        const contentLength = Number(res.headers['content-length'] || 0);
+        if (Number.isFinite(contentLength) && contentLength > maxBytes) {
+          res.destroy();
+          req.destroy();
+          finishError(
+            new McpDomainError('INVALID_INPUT', 'Remote image exceeds maximum 5 MB size limit.', 400)
+          );
+          return;
+        }
+
+        const chunks: Buffer[] = [];
+        let totalBytes = 0;
+
+        res.on('data', (chunk: Buffer | Uint8Array) => {
+          const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+          totalBytes += buf.byteLength;
+          if (totalBytes > maxBytes) {
+            res.destroy();
+            req.destroy();
+            finishError(
+              new McpDomainError('INVALID_INPUT', 'Remote image exceeds maximum 5 MB size limit.', 400)
+            );
+            return;
+          }
+          chunks.push(buf);
+        });
+
+        res.on('end', () => {
+          if (settled) return;
+          settled = true;
+          resolve({
+            statusCode,
+            contentType,
+            contentLength,
+            buffer: Buffer.concat(chunks, totalBytes),
+            pinnedIp,
+          });
+        });
+
+        res.on('error', (err) => {
+          finishError(
+            new McpDomainError(
+              'INVALID_INPUT',
+              `Failed to read remote image stream: ${err.message}`,
+              400
+            )
+          );
+        });
+      }
+    );
+
+    req.setTimeout(timeoutMs, () => {
+      req.destroy(new Error(`Remote image fetch timed out after ${timeoutMs}ms`));
+    });
+
+    req.on('error', (err) => {
+      finishError(
+        new McpDomainError(
+          'INVALID_INPUT',
+          `Failed to fetch remote image cleanly: ${err instanceof Error ? err.message : 'network error'}`,
+          400
+        )
+      );
+    });
+
+    req.end();
+  });
+}
+
+/**
+ * Fetches an external HTTPS image safely with IP-pinned TLS, byte caps, and magic-byte validation.
+ */
+export async function fetchAndValidateRemoteImage(
+  rawUrl: string,
+  options?: {
+    dnsLookup?: DnsLookupFn;
+    transport?: PinnedTransportFn;
+    timeoutMs?: number;
+  }
+): Promise<{
   buffer: Buffer;
   mimeType: string;
   format: 'jpeg' | 'png' | 'webp' | 'avif';
   width?: number;
   height?: number;
 }> {
-  const safeUrl = await assertSafeRemoteImageUrl(rawUrl, { verifyDns: true });
-
-  const response = await fetch(safeUrl.href, {
-    method: 'GET',
-    redirect: 'error',
-    headers: { Accept: 'image/avif,image/webp,image/png,image/jpeg,image/*' },
-    signal: AbortSignal.timeout(IMAGE_FETCH_TIMEOUT_MS),
-  }).catch((err) => {
-    throw new McpDomainError(
-      'INVALID_INPUT',
-      `Failed to fetch remote image cleanly: ${err instanceof Error ? err.message : 'network error'}`,
-      400
-    );
+  const { url: safeUrl, addresses } = await resolveSafeRemoteImageUrl(rawUrl, {
+    verifyDns: true,
+    dnsLookup: options?.dnsLookup,
   });
 
-  if (!response.ok) {
+  const primary = addresses[0];
+  if (!primary || isPrivateOrReservedIp(primary.address)) {
     throw new McpDomainError(
       'INVALID_INPUT',
-      `Remote image server returned HTTP ${response.status}.`,
+      'Image host did not resolve to a valid public IP address.',
       400
     );
   }
 
-  const contentLength = Number(response.headers.get('content-length') || 0);
-  if (Number.isFinite(contentLength) && contentLength > MAX_IMAGE_BYTES) {
+  const transportFn = options?.transport || executePinnedHttpsGet;
+  const fetched = await transportFn({
+    url: safeUrl,
+    pinnedIp: primary.address,
+    family: primary.family,
+    timeoutMs: options?.timeoutMs ?? IMAGE_FETCH_TIMEOUT_MS,
+    maxBytes: MAX_IMAGE_BYTES,
+  });
+
+  if (fetched.statusCode >= 300 && fetched.statusCode < 400) {
+    throw new McpDomainError(
+      'INVALID_INPUT',
+      'HTTP redirects are forbidden for remote image imports.',
+      400
+    );
+  }
+  if (fetched.statusCode < 200 || fetched.statusCode >= 300) {
+    throw new McpDomainError(
+      'INVALID_INPUT',
+      `Remote image server returned HTTP ${fetched.statusCode}.`,
+      400
+    );
+  }
+  if (DISALLOWED_IMAGE_CONTENT_TYPES.some((bad) => fetched.contentType.includes(bad))) {
+    throw new McpDomainError(
+      'INVALID_INPUT',
+      'Remote response content type is not an allowed raster image.',
+      400
+    );
+  }
+  if (fetched.buffer.byteLength > MAX_IMAGE_BYTES) {
     throw new McpDomainError('INVALID_INPUT', 'Remote image exceeds maximum 5 MB size limit.', 400);
   }
 
-  const arrayBuffer = await response.arrayBuffer();
-  const buffer = Buffer.from(arrayBuffer);
-  const validation = validateImageBuffer(buffer, MAX_IMAGE_BYTES);
+  const validation = validateImageBuffer(fetched.buffer, MAX_IMAGE_BYTES);
   if (!validation.valid || !validation.mimeType || !validation.format) {
     throw new McpDomainError(
       'INVALID_INPUT',
@@ -168,7 +404,7 @@ export async function fetchAndValidateRemoteImage(rawUrl: string): Promise<{
   }
 
   return {
-    buffer,
+    buffer: fetched.buffer,
     mimeType: validation.mimeType,
     format: validation.format,
     width: validation.width,
@@ -264,7 +500,13 @@ export async function adminUploadProductImageService(
   if (input.imageUrl) {
     validated = await fetchAndValidateRemoteImage(input.imageUrl);
   } else {
-    const rawBase64 = (input.imageBase64 || '').replace(/^data:image\/[a-zA-Z0-9+.-]+;base64,/, '').trim();
+    const rawBase64 = (input.imageBase64 || '')
+      .replace(/^data:image\/[a-zA-Z0-9+.-]+;base64,/, '')
+      .replace(/\s+/g, '')
+      .trim();
+    if (!rawBase64 || !/^[A-Za-z0-9+/]+=*$/.test(rawBase64)) {
+      throw new McpDomainError('INVALID_INPUT', 'Malformed base64 image payload.', 400);
+    }
     const buffer = Buffer.from(rawBase64, 'base64');
     const check = validateImageBuffer(buffer, MAX_IMAGE_BYTES);
     if (!check.valid || !check.mimeType || !check.format) {

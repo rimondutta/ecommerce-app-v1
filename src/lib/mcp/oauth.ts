@@ -344,7 +344,13 @@ export function computePkceS256Challenge(codeVerifier: string): string {
 export function isValidRedirectUri(uriStr: string): boolean {
   try {
     const parsed = new URL(uriStr);
-    if (parsed.protocol === 'https:') return true;
+    // OAuth 2.1 Section 2.3.1: Redirect URIs MUST NOT contain fragments, credentials, or wildcard hosts
+    if (parsed.hash || parsed.username || parsed.password || parsed.hostname.includes('*')) {
+      return false;
+    }
+    if (parsed.protocol === 'https:') {
+      return Boolean(parsed.hostname);
+    }
     if (
       parsed.protocol === 'http:' &&
       (parsed.hostname === 'localhost' ||
@@ -357,6 +363,17 @@ export function isValidRedirectUri(uriStr: string): boolean {
   } catch {
     return false;
   }
+}
+
+const PKCE_S256_CHALLENGE_REGEX = /^[A-Za-z0-9_-]{43,128}$/;
+const PKCE_VERIFIER_REGEX = /^[A-Za-z0-9._~-]{43,128}$/;
+
+export function isValidPkceChallenge(challenge: string): boolean {
+  return PKCE_S256_CHALLENGE_REGEX.test(challenge);
+}
+
+export function isValidPkceVerifier(verifier: string): boolean {
+  return PKCE_VERIFIER_REGEX.test(verifier);
 }
 
 export function isPrivateOrReservedIp(ip: string): boolean {
@@ -777,6 +794,7 @@ export interface IssuedAccessToken {
   expiresIn: number;
   scope: string;
   jti: string;
+  tokenVersion: number;
   expiresAt: Date;
 }
 
@@ -790,16 +808,40 @@ export async function issueMcpAccessToken(params: {
   serverTarget?: McpServerTarget;
   authMethod: 'oauth_jwt' | 'admin_session_token' | 'customer_otp_token';
   ttlSeconds?: number;
+  tokenVersion?: number;
 }): Promise<IssuedAccessToken> {
   const serverTarget: McpServerTarget = params.serverTarget ?? 'legacy';
   const ttl = Math.min(
     params.role === 'customer' ? ACCESS_TOKEN_TTL_SECONDS : ADMIN_TOKEN_TTL_SECONDS,
     Math.max(60, params.ttlSeconds ?? ACCESS_TOKEN_TTL_SECONDS)
   );
+
+  // Authoritative read of user state + monotonic token version so concurrent revocations
+  // and account disables are captured at the exact instant of issuance.
+  let tokenVersion = params.tokenVersion;
+  await connectToDatabase();
+  const liveUser = (await User.findById(params.userId)
+    .select('email role isDisabled mcpTokenVersion')
+    .lean()) as {
+    email?: string;
+    role?: string;
+    isDisabled?: boolean;
+    mcpTokenVersion?: number;
+  } | null;
+
+  if (!liveUser || !liveUser.email || liveUser.isDisabled) {
+    throw new Error('invalid_grant');
+  }
+  const dbVersion = Number(liveUser.mcpTokenVersion ?? 0);
+  if (tokenVersion === undefined || tokenVersion < dbVersion) {
+    tokenVersion = dbVersion;
+  }
+
   const jti = crypto.randomUUID();
   const issuer = getMcpIssuerUrl(params.origin, serverTarget);
   const audience = getMcpResourceUrl(params.origin, serverTarget).href;
-  const nowSec = Math.floor(Date.now() / 1000);
+  const nowMs = Date.now();
+  const nowSec = Math.floor(nowMs / 1000);
   const expiresAt = new Date((nowSec + ttl) * 1000);
   const scopeStr = params.scopes.join(' ');
 
@@ -815,6 +857,8 @@ export async function issueMcpAccessToken(params: {
     client_id: params.clientId,
     server_target: serverTarget,
     auth_method: params.authMethod,
+    iat_ms: nowMs,
+    tv: tokenVersion,
   })
     .setProtectedHeader({ alg: 'HS256', typ: 'JWT' })
     .setIssuer(issuer)
@@ -831,6 +875,7 @@ export async function issueMcpAccessToken(params: {
     expiresIn: ttl,
     scope: scopeStr,
     jti,
+    tokenVersion,
     expiresAt,
   };
 }
@@ -872,11 +917,10 @@ export async function registerOAuthClient(input: {
   const clientId = `th_mcp_${serverTarget}_${crypto.randomBytes(14).toString('hex')}`;
   const needsSecret = authMethod === 'client_secret_post' || authMethod === 'client_secret_basic';
   const rawSecret = needsSecret ? crypto.randomBytes(32).toString('hex') : null;
-  const scopes = sanitizeScopesForServerTarget(
-    input.scope,
-    serverTarget,
-    serverTarget === 'admin'
-  );
+  // SECURITY: Dynamic Client Registration is unauthenticated and must NEVER pre-grant
+  // any store or admin scopes. All user/admin permissions are determined strictly at
+  // user authorization time from live MongoDB account roles.
+  const scopes: McpScope[] = [];
 
   await connectToDatabase();
   const doc = await McpOAuthClient.create({
@@ -904,7 +948,7 @@ export async function registerOAuthClient(input: {
     grant_types: doc.grantTypes,
     response_types: doc.responseTypes,
     token_endpoint_auth_method: doc.tokenEndpointAuthMethod,
-    scope: doc.scopes.join(' '),
+    scope: '',
   };
 }
 
@@ -923,8 +967,8 @@ export async function createAuthorizationCode(params: {
   if (params.codeChallengeMethod && params.codeChallengeMethod !== 'S256') {
     throw new Error('Only S256 PKCE code_challenge_method is supported.');
   }
-  if (!params.codeChallenge || params.codeChallenge.length < 43) {
-    throw new Error('Valid PKCE code_challenge (S256) is required.');
+  if (!params.codeChallenge || !isValidPkceChallenge(params.codeChallenge)) {
+    throw new Error('Valid PKCE code_challenge (S256 base64url, 43-128 chars) is required.');
   }
 
   const client = await resolveOAuthClient(params.clientId, serverTarget);
@@ -969,6 +1013,10 @@ export async function exchangeAuthorizationCode(params: {
   origin: string;
   serverTarget?: McpServerTarget;
 }) {
+  if (!params.code || !params.codeVerifier || !isValidPkceVerifier(params.codeVerifier)) {
+    throw new Error('invalid_grant');
+  }
+
   const serverTarget: McpServerTarget = params.serverTarget ?? 'legacy';
   const client = await resolveOAuthClient(params.clientId, serverTarget);
   if (!client) {
@@ -1034,10 +1082,16 @@ export async function exchangeAuthorizationCode(params: {
   }
 
   const user = (await User.findById(authCode.userId)
-    .select('email role')
-    .lean()) as { _id: { toString(): string }; email: string; role?: string } | null;
+    .select('email role isDisabled mcpTokenVersion')
+    .lean()) as {
+    _id: { toString(): string };
+    email: string;
+    role?: string;
+    isDisabled?: boolean;
+    mcpTokenVersion?: number;
+  } | null;
 
-  if (!user || !user.email) {
+  if (!user || !user.email || user.isDisabled) {
     throw new Error('invalid_grant');
   }
 
@@ -1054,6 +1108,7 @@ export async function exchangeAuthorizationCode(params: {
     serverTarget === 'customer' ? false : liveRole === 'admin' || liveRole === 'manager'
   );
 
+  const currentTokenVersion = Number(user.mcpTokenVersion ?? 0);
   const issued = await issueMcpAccessToken({
     userId: user._id.toString(),
     email: user.email,
@@ -1063,6 +1118,7 @@ export async function exchangeAuthorizationCode(params: {
     origin: params.origin,
     serverTarget,
     authMethod: 'oauth_jwt',
+    tokenVersion: currentTokenVersion,
   });
 
   const rawRefresh = crypto.randomBytes(36).toString('base64url');
@@ -1074,9 +1130,26 @@ export async function exchangeAuthorizationCode(params: {
     userId: user._id.toString(),
     resource: codeResource,
     scopes: finalScopes,
+    tokenVersion: issued.tokenVersion,
     revoked: false,
     expiresAt: new Date(Date.now() + REFRESH_TOKEN_TTL_MS),
   });
+
+  await AuditLog.create({
+    category: 'auth',
+    action: 'mcp_oauth_token_issued',
+    actorId: user._id.toString(),
+    actorRole: serverTarget === 'customer' ? 'customer' : liveRole,
+    targetType: 'McpOAuthClient',
+    targetId: params.clientId,
+    newValue: {
+      serverTarget,
+      scopes: finalScopes,
+      jti: issued.jti,
+      tokenVersion: issued.tokenVersion,
+    },
+    source: `mcp_${serverTarget}_oauth`,
+  }).catch(() => undefined);
 
   return {
     access_token: issued.accessToken,
@@ -1127,6 +1200,38 @@ export async function exchangeRefreshToken(params: {
   );
 
   if (!existing) {
+    // Refresh token reuse detection (OAuth 2.1 Section 4.3.1): if an already-revoked
+    // refresh token is re-presented, revoke the entire token family immediately.
+    const reusedRecord = (await McpOAuthRefreshToken.findOne({ tokenHash })
+      .select('jtiFamily userId clientId serverTarget')
+      .lean()) as {
+      jtiFamily?: string;
+      userId?: string;
+      clientId?: string;
+      serverTarget?: string;
+    } | null;
+
+    if (reusedRecord?.jtiFamily) {
+      await McpOAuthRefreshToken.updateMany(
+        { jtiFamily: reusedRecord.jtiFamily },
+        { $set: { revoked: true } }
+      );
+      await AuditLog.create({
+        category: 'auth',
+        action: 'mcp_refresh_token_reuse_detected',
+        actorId: reusedRecord.userId || 'unknown',
+        actorRole: 'customer',
+        targetType: 'McpOAuthRefreshTokenFamily',
+        targetId: reusedRecord.jtiFamily,
+        newValue: {
+          clientId: params.clientId,
+          expectedClientId: reusedRecord.clientId,
+          serverTarget,
+        },
+        reason: 'Reused rotated/revoked refresh token detected; entire token family revoked',
+        source: `mcp_${serverTarget}_oauth`,
+      }).catch(() => undefined);
+    }
     throw new Error('invalid_grant');
   }
 
@@ -1149,22 +1254,30 @@ export async function exchangeRefreshToken(params: {
   }
 
   const user = (await User.findById(existing.userId)
-    .select('email role mcpTokensInvalidBefore')
+    .select('email role isDisabled mcpTokensInvalidBefore mcpTokenVersion')
     .lean()) as {
     _id: { toString(): string };
     email: string;
     role?: string;
+    isDisabled?: boolean;
     mcpTokensInvalidBefore?: Date | null;
+    mcpTokenVersion?: number;
   } | null;
 
-  if (!user || !user.email) {
+  if (!user || !user.email || user.isDisabled) {
+    throw new Error('invalid_grant');
+  }
+
+  const dbTokenVersion = Number(user.mcpTokenVersion ?? 0);
+  const refreshTokenVersion = Number(existing.tokenVersion ?? 0);
+  if (refreshTokenVersion !== dbTokenVersion) {
     throw new Error('invalid_grant');
   }
 
   if (
     user.mcpTokensInvalidBefore &&
     existing.createdAt &&
-    new Date(existing.createdAt).getTime() < new Date(user.mcpTokensInvalidBefore).getTime()
+    new Date(existing.createdAt).getTime() <= new Date(user.mcpTokensInvalidBefore).getTime()
   ) {
     throw new Error('invalid_grant');
   }
@@ -1191,6 +1304,7 @@ export async function exchangeRefreshToken(params: {
     origin: params.origin,
     serverTarget,
     authMethod: 'oauth_jwt',
+    tokenVersion: dbTokenVersion,
   });
 
   const nextRefresh = crypto.randomBytes(36).toString('base64url');
@@ -1202,6 +1316,7 @@ export async function exchangeRefreshToken(params: {
     userId: user._id.toString(),
     resource: expectedResource,
     scopes: finalScopes,
+    tokenVersion: issued.tokenVersion,
     revoked: false,
     expiresAt: new Date(Date.now() + REFRESH_TOKEN_TTL_MS),
   });
@@ -1285,13 +1400,29 @@ export async function revokeMcpToken(params: {
 export async function revokeAllUserMcpTokens(userId: string, actorId?: string) {
   await connectToDatabase();
   const now = new Date();
-  await User.updateOne({ _id: userId }, { $set: { mcpTokensInvalidBefore: now } });
+  const updatedUser = (await User.findOneAndUpdate(
+    { _id: userId },
+    {
+      $inc: { mcpTokenVersion: 1 },
+      $set: { mcpTokensInvalidBefore: now },
+    },
+    { new: true }
+  )
+    .select('mcpTokenVersion')
+    .lean()) as { mcpTokenVersion?: number } | null;
+
+  const nextVersion = Number(updatedUser?.mcpTokenVersion ?? 1);
   await McpOAuthRefreshToken.updateMany({ userId, revoked: false }, { $set: { revoked: true } });
 
   if (hasRedis && redis) {
-    await redis
-      .setex(`mcp:user_revoked_before:${userId}`, 7 * 24 * 60 * 60, String(now.getTime()))
-      .catch(() => undefined);
+    await Promise.all([
+      redis
+        .setex(`mcp:user_revoked_before:${userId}`, 7 * 24 * 60 * 60, String(now.getTime()))
+        .catch(() => undefined),
+      redis
+        .setex(`mcp:user_token_version:${userId}`, 7 * 24 * 60 * 60, String(nextVersion))
+        .catch(() => undefined),
+    ]);
   }
 
   await AuditLog.create({
@@ -1301,7 +1432,12 @@ export async function revokeAllUserMcpTokens(userId: string, actorId?: string) {
     actorRole: actorId ? 'admin' : 'customer',
     targetType: 'User',
     targetId: userId,
-    newValue: { mcpTokensInvalidBefore: now.toISOString() },
+    newValue: {
+      mcpTokensInvalidBefore: now.toISOString(),
+      mcpTokenVersion: nextVersion,
+    },
     source: 'mcp_oauth',
   }).catch(() => undefined);
+
+  return { tokenVersion: nextVersion, revokedBefore: now };
 }

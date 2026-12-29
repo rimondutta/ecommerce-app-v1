@@ -1,5 +1,5 @@
 import mongoose from 'mongoose';
-import connectToDatabase from '@/lib/db';
+import connectToDatabase, { runMongoTransaction } from '@/lib/db';
 import Order from '@/models/Order';
 import Product from '@/models/Product';
 import Coupon from '@/models/Coupon';
@@ -46,49 +46,97 @@ export interface CreateOrderResult {
 }
 
 /**
- * Restores inventory for cancelled or failed orders.
- * Safe to call idempotently.
+ * Restores inventory for cancelled or failed orders atomically inside a MongoDB
+ * transaction when supported, preventing double-restoration and partial item drift.
+ * Safe to call idempotently and concurrently.
  */
-export async function restoreOrderInventory(orderId: string): Promise<boolean> {
+export async function restoreOrderInventory(
+  orderId: string,
+  externalSession: mongoose.ClientSession | null = null
+): Promise<boolean> {
   try {
     await connectToDatabase();
-    const order = await Order.findById(orderId);
-    if (!order || order.inventoryRestored) {
-      return false;
-    }
 
-    for (const item of order.items) {
-      if (item.variantId) {
-        await Product.updateOne(
-          { _id: item.product, 'variants._id': item.variantId },
-          {
-            $inc: {
-              'variants.$.stock': item.quantity,
-              inventory: item.quantity,
-              soldCount: -item.quantity,
-            },
-          }
-        );
-      } else {
-        await Product.updateOne(
-          { _id: item.product },
-          {
-            $inc: {
-              inventory: item.quantity,
-              soldCount: -item.quantity,
-            },
-          }
-        );
+    const executeRestore = async (txSession: mongoose.ClientSession | null): Promise<boolean> => {
+      const sessionOpt = txSession ? { session: txSession } : undefined;
+      const order = await Order.findOneAndUpdate(
+        { _id: orderId, inventoryRestored: { $ne: true } },
+        { $set: { inventoryRestored: true } },
+        { new: false, ...(sessionOpt || {}) }
+      );
+      if (!order) {
+        return false;
       }
+
+      const restoredItems: Array<{ product: unknown; variantId?: unknown; quantity: number }> = [];
+      try {
+        for (const item of order.items) {
+          if (item.variantId) {
+            await Product.updateOne(
+              { _id: item.product, 'variants._id': item.variantId },
+              {
+                $inc: {
+                  'variants.$.stock': item.quantity,
+                  inventory: item.quantity,
+                  soldCount: -item.quantity,
+                },
+              },
+              sessionOpt
+            );
+          } else {
+            await Product.updateOne(
+              { _id: item.product },
+              {
+                $inc: {
+                  inventory: item.quantity,
+                  soldCount: -item.quantity,
+                },
+              },
+              sessionOpt
+            );
+          }
+          if (!txSession) {
+            restoredItems.push({
+              product: item.product,
+              variantId: item.variantId,
+              quantity: item.quantity,
+            });
+          }
+        }
+
+        logger.info('Inventory restored for order', { orderId });
+        return true;
+      } catch (innerErr) {
+        if (!txSession) {
+          for (const done of restoredItems) {
+            if (done.variantId) {
+              await Product.updateOne(
+                { _id: done.product, 'variants._id': done.variantId },
+                { $inc: { 'variants.$.stock': -done.quantity, inventory: -done.quantity, soldCount: done.quantity } }
+              ).catch(() => undefined);
+            } else {
+              await Product.updateOne(
+                { _id: done.product },
+                { $inc: { inventory: -done.quantity, soldCount: done.quantity } }
+              ).catch(() => undefined);
+            }
+          }
+          await Order.updateOne({ _id: orderId }, { $set: { inventoryRestored: false } }).catch(
+            () => undefined
+          );
+        }
+        throw innerErr;
+      }
+    };
+
+    if (externalSession) {
+      return await executeRestore(externalSession);
     }
 
-    order.inventoryRestored = true;
-    await order.save();
-    logger.info('Inventory restored for order', { orderId });
-    return true;
+    return await runMongoTransaction(executeRestore);
   } catch (error) {
     logger.error('Failed to restore order inventory', error, { orderId });
-    return false;
+    throw error;
   }
 }
 

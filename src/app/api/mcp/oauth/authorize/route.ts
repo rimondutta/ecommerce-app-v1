@@ -5,6 +5,7 @@ import { authOptions } from '@/lib/auth';
 import connectToDatabase from '@/lib/db';
 import User from '@/models/User';
 import AuditLog from '@/models/AuditLog';
+import { ALL_MCP_SCOPES } from '@/lib/mcp/context';
 import {
   createAuthorizationCode,
   getMcpIssuerUrl,
@@ -23,7 +24,10 @@ const AuthorizeQuerySchema = z.object({
   response_type: z.literal('code'),
   client_id: z.string().trim().min(4).max(512),
   redirect_uri: z.string().url(),
-  code_challenge: z.string().trim().min(43).max(128),
+  code_challenge: z
+    .string()
+    .trim()
+    .regex(/^[A-Za-z0-9_-]{43,128}$/, 'Valid PKCE S256 code_challenge is required.'),
   code_challenge_method: z.literal('S256').default('S256'),
   state: z.string().max(2048).optional(),
   scope: z.string().max(500).optional(),
@@ -135,11 +139,11 @@ export async function POST(req: Request) {
       );
     }
 
-    // Authoritative server-side DB lookup for live role
+    // Authoritative server-side DB lookup for live role & account status
     await connectToDatabase();
     const liveUser = (await User.findById(session.user.id)
-      .select('role email')
-      .lean()) as { role?: string; email?: string } | null;
+      .select('role email isDisabled')
+      .lean()) as { role?: string; email?: string; isDisabled?: boolean } | null;
 
     if (!liveUser || !liveUser.email) {
       return NextResponse.json(
@@ -148,12 +152,21 @@ export async function POST(req: Request) {
       );
     }
 
+    if (liveUser.isDisabled) {
+      return NextResponse.json(
+        { error: 'access_denied', error_description: 'This account has been disabled.' },
+        { status: 403 }
+      );
+    }
+
     const isPrivilegedUser = liveUser.role === 'admin' || liveUser.role === 'manager';
     const requestedScopeTokens = (parsed.data.scope || '')
       .trim()
       .split(/\s+/)
       .filter(Boolean);
-    const requestedAdminScope = approveAdmin || requestedScopeTokens.includes('mcp:admin');
+    const requestedAdminScope =
+      approveAdmin ||
+      requestedScopeTokens.some((s) => s === 'mcp:admin' || s.startsWith('mcp:admin:'));
 
     // SECURITY: Explicitly reject customer accounts attempting to obtain admin scopes,
     // even via modified OAuth POST payloads.
@@ -181,6 +194,30 @@ export async function POST(req: Request) {
             'Only existing verified ToyHourse administrators can receive mcp:admin access.',
         },
         { status: 403 }
+      );
+    }
+
+    const allowedScopeSet = new Set<string>(ALL_MCP_SCOPES);
+    const unknownScopes = requestedScopeTokens.filter((s) => !allowedScopeSet.has(s));
+    if (unknownScopes.length > 0) {
+      await AuditLog.create({
+        category: 'auth',
+        action: 'mcp_oauth_unknown_scope_rejected',
+        actorId: session.user.id,
+        actorRole: liveUser.role || 'customer',
+        targetType: 'OAuthAuthorization',
+        targetId: parsed.data.client_id,
+        newValue: { unknownScopes, ip },
+        reason: 'Unknown OAuth scopes requested',
+        source: 'mcp_oauth',
+      }).catch(() => undefined);
+
+      return NextResponse.json(
+        {
+          error: 'invalid_scope',
+          error_description: `Unsupported scope(s): ${unknownScopes.join(', ')}`,
+        },
+        { status: 400 }
       );
     }
 

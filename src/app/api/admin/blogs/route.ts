@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getServerSession } from 'next-auth';
 import { authOptions } from '@/lib/auth';
+import { verifyLiveStaffSession } from '@/lib/admin-auth';
 import dbConnect from '@/lib/db';
 import BlogPost from '@/models/BlogPost';
 
@@ -12,6 +13,10 @@ export async function GET(req: NextRequest) {
     }
     if (!['admin', 'manager'].includes(session.user.role)) {
       return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
+    }
+    const staffCheck = await verifyLiveStaffSession(session);
+    if (!staffCheck.ok) {
+      return staffCheck.response;
     }
 
     const { searchParams } = new URL(req.url);

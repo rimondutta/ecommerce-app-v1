@@ -145,88 +145,105 @@ export const OrderIdInputSchema = z.object({
   orderId: ObjectIdStringSchema,
 });
 
-export const AddToCartInputSchema = z.object({
-  productId: ObjectIdStringSchema,
-  variantId: ObjectIdStringSchema.optional(),
-  quantity: z.number().int().min(1).max(20).default(1),
-  variantOptions: z.record(z.string().max(50), z.string().max(80)).optional(),
-});
+export const AddToCartInputSchema = z
+  .object({
+    productId: ObjectIdStringSchema,
+    variantId: ObjectIdStringSchema.optional(),
+    quantity: z.number().int().min(1).max(20).default(1),
+    variantOptions: z.record(z.string().max(50), z.string().max(80)).optional(),
+  })
+  .strict();
 
-export const UpdateCartItemInputSchema = z.object({
-  productId: ObjectIdStringSchema,
-  variantId: ObjectIdStringSchema.optional(),
-  quantity: z.number().int().min(0).max(20),
-});
+export const UpdateCartItemInputSchema = z
+  .object({
+    productId: ObjectIdStringSchema,
+    variantId: ObjectIdStringSchema.optional(),
+    quantity: z.number().int().min(0).max(20),
+  })
+  .strict();
 
-export const RemoveFromCartInputSchema = z.object({
-  productId: ObjectIdStringSchema,
-  variantId: ObjectIdStringSchema.optional(),
-});
+export const RemoveFromCartInputSchema = z
+  .object({
+    productId: ObjectIdStringSchema,
+    variantId: ObjectIdStringSchema.optional(),
+  })
+  .strict();
 
-export const CreateOrderInputSchema = z.object({
-  idempotencyKey: z
-    .string()
-    .trim()
-    .min(8)
-    .max(128)
-    .regex(/^[a-zA-Z0-9_.:-]+$/, 'idempotencyKey may only contain alphanumeric, underscore, dot, colon, or hyphen characters.'),
-  confirmOrder: z
-    .boolean()
-    .default(false)
-    .describe('Explicit customer confirmation MUST be true after reviewing preview_order summary'),
-  useCart: z.boolean().default(false).describe('If true, creates the order from the authenticated user cart'),
-  items: z
-    .array(
-      z.object({
-        productId: ObjectIdStringSchema,
-        variantId: ObjectIdStringSchema.optional(),
-        quantity: z.number().int().min(1).max(20),
-        variantOptions: z.record(z.string().max(50), z.string().max(80)).optional(),
+export const CreateOrderInputSchema = z
+  .object({
+    idempotencyKey: z
+      .string()
+      .trim()
+      .min(8)
+      .max(128)
+      .regex(/^[a-zA-Z0-9_.:-]+$/, 'idempotencyKey may only contain alphanumeric, underscore, dot, colon, or hyphen characters.'),
+    confirmOrder: z
+      .boolean()
+      .default(false)
+      .describe('Explicit customer confirmation MUST be true after reviewing preview_order summary'),
+    useCart: z.boolean().default(false).describe('If true, creates the order from the authenticated user cart'),
+    items: z
+      .array(
+        z
+          .object({
+            productId: ObjectIdStringSchema,
+            variantId: ObjectIdStringSchema.optional(),
+            quantity: z.number().int().min(1).max(20),
+            variantOptions: z.record(z.string().max(50), z.string().max(80)).optional(),
+          })
+          .strict()
+      )
+      .max(30)
+      .optional(),
+    shippingAddress: z
+      .object({
+        name: SafeTextSchema(100).optional(),
+        phone: BDPhoneSchema,
+        addressLine1: SafeTextSchema(250, 5),
+        city: SafeTextSchema(80, 2),
+        postcode: SafeTextSchema(20).optional(),
+        country: SafeTextSchema(60).default('Bangladesh'),
       })
-    )
-    .max(30)
-    .optional(),
-  shippingAddress: z.object({
-    name: SafeTextSchema(100).optional(),
-    phone: BDPhoneSchema,
-    addressLine1: SafeTextSchema(250, 5),
-    city: SafeTextSchema(80, 2),
-    postcode: SafeTextSchema(20).optional(),
-    country: SafeTextSchema(60).default('Bangladesh'),
-  }),
-  shippingZone: z.enum(['inside_dhaka', 'outside_dhaka']).default('inside_dhaka'),
-  paymentMethod: z.enum(['cod', 'bkash']).default('cod'),
-  couponCode: SafeTextSchema(40).optional(),
-  notes: SafeTextSchema(500).optional(),
-});
+      .strict(),
+    shippingZone: z.enum(['inside_dhaka', 'outside_dhaka']).default('inside_dhaka'),
+    paymentMethod: z.enum(['cod', 'bkash']).default('cod'),
+    couponCode: SafeTextSchema(40).optional(),
+    notes: SafeTextSchema(500).optional(),
+  })
+  .strict();
 
-export const PreviewOrderInputSchema = z.object({
-  useCart: z.boolean().default(false),
-  items: z
-    .array(
-      z.object({
-        productId: ObjectIdStringSchema,
-        variantId: ObjectIdStringSchema.optional(),
-        quantity: z.number().int().min(1).max(20),
-        variantOptions: z.record(z.string().max(50), z.string().max(80)).optional(),
+export const PreviewOrderInputSchema = z
+  .object({
+    useCart: z.boolean().default(false),
+    items: z
+      .array(
+        z
+          .object({
+            productId: ObjectIdStringSchema,
+            variantId: ObjectIdStringSchema.optional(),
+            quantity: z.number().int().min(1).max(20),
+            variantOptions: z.record(z.string().max(50), z.string().max(80)).optional(),
+          })
+          .strict()
+      )
+      .max(30)
+      .optional(),
+    shippingAddress: z
+      .object({
+        name: SafeTextSchema(100).optional(),
+        phone: BDPhoneSchema.optional(),
+        addressLine1: SafeTextSchema(250).optional(),
+        city: SafeTextSchema(80).optional(),
+        postcode: SafeTextSchema(20).optional(),
+        country: SafeTextSchema(60).default('Bangladesh'),
       })
-    )
-    .max(30)
-    .optional(),
-  shippingAddress: z
-    .object({
-      name: SafeTextSchema(100).optional(),
-      phone: BDPhoneSchema.optional(),
-      addressLine1: SafeTextSchema(250).optional(),
-      city: SafeTextSchema(80).optional(),
-      postcode: SafeTextSchema(20).optional(),
-      country: SafeTextSchema(60).default('Bangladesh'),
-    })
-    .optional(),
-  shippingZone: z.enum(['inside_dhaka', 'outside_dhaka']).default('inside_dhaka'),
-  paymentMethod: z.enum(['cod', 'bkash']).default('cod'),
-  couponCode: SafeTextSchema(40).optional(),
-});
+      .strict()
+      .optional(),
+    shippingZone: z.enum(['inside_dhaka', 'outside_dhaka']).default('inside_dhaka'),
+    paymentMethod: z.enum(['cod', 'bkash']).default('cod'),
+    couponCode: SafeTextSchema(40).optional(),
+  })
+  .strict();
 
 // ── Customer Self-Registration, Verification, Auth & Profile Schemas ──
 export const CustomerEmailSchema = z
@@ -241,49 +258,65 @@ export const CustomerOtpSchema = z
   .trim()
   .regex(/^\d{6}$/, 'Verification code must be a 6-digit number.');
 
-export const StartCustomerRegistrationInputSchema = z.object({
-  name: SafeTextSchema(100, 2),
-  email: CustomerEmailSchema,
-  password: z.string().min(8, 'Password must be at least 8 characters.').max(128),
-  phone: BDPhoneSchema.optional(),
-});
+export const StartCustomerRegistrationInputSchema = z
+  .object({
+    name: SafeTextSchema(100, 2),
+    email: CustomerEmailSchema,
+    password: z.string().min(8, 'Password must be at least 8 characters.').max(128),
+    phone: BDPhoneSchema.optional(),
+  })
+  .strict();
 
-export const VerifyCustomerRegistrationInputSchema = z.object({
-  email: CustomerEmailSchema,
-  otp: CustomerOtpSchema,
-});
+export const VerifyCustomerRegistrationInputSchema = z
+  .object({
+    email: CustomerEmailSchema,
+    otp: CustomerOtpSchema,
+  })
+  .strict();
 
-export const CustomerEmailOnlyInputSchema = z.object({
-  email: CustomerEmailSchema,
-});
+export const CustomerEmailOnlyInputSchema = z
+  .object({
+    email: CustomerEmailSchema,
+  })
+  .strict();
 
-export const StartCustomerLoginInputSchema = z.object({
-  email: CustomerEmailSchema,
-  password: z.string().min(1).max(128).optional(),
-  mode: z.enum(['password', 'otp']).optional(),
-});
+export const StartCustomerLoginInputSchema = z
+  .object({
+    email: CustomerEmailSchema,
+    password: z.string().min(1).max(128).optional(),
+    mode: z.enum(['password', 'otp']).optional(),
+  })
+  .strict();
 
-export const VerifyCustomerLoginInputSchema = z.object({
-  email: CustomerEmailSchema,
-  otp: CustomerOtpSchema,
-});
+export const VerifyCustomerLoginInputSchema = z
+  .object({
+    email: CustomerEmailSchema,
+    otp: CustomerOtpSchema,
+  })
+  .strict();
 
-export const UpdateMyProfileInputSchema = z.object({
-  name: SafeTextSchema(100, 2).optional(),
-  phone: BDPhoneSchema.optional(),
-  image: z.string().url().max(500).optional(),
-});
+export const UpdateMyProfileInputSchema = z
+  .object({
+    name: SafeTextSchema(100, 2).optional(),
+    phone: BDPhoneSchema.optional(),
+    image: z.string().url().max(500).optional(),
+  })
+  .strict();
 
-export const TrackOrderInputSchema = z.object({
-  orderIdentifier: SafeTextSchema(64, 4).describe('Order ID or Invoice Number (e.g. INV-...)'),
-  phone: SafeTextSchema(20).optional().describe('Customer phone number for guest tracking verification'),
-});
+export const TrackOrderInputSchema = z
+  .object({
+    orderIdentifier: SafeTextSchema(64, 4).describe('Order ID or Invoice Number (e.g. INV-...)'),
+    phone: SafeTextSchema(20).optional().describe('Customer phone number for guest tracking verification'),
+  })
+  .strict();
 
-export const CancelOrderInputSchema = z.object({
-  orderId: ObjectIdStringSchema,
-  reason: SafeTextSchema(250, 3),
-  confirm: z.boolean().describe('Must be true to confirm cancellation'),
-});
+export const CancelOrderInputSchema = z
+  .object({
+    orderId: ObjectIdStringSchema,
+    reason: SafeTextSchema(250, 3),
+    confirm: z.boolean().describe('Must be true to confirm cancellation'),
+  })
+  .strict();
 
 export const AdminCreateProductInputSchema = z.object({
   title: SafeTextSchema(160, 2),
@@ -524,19 +557,21 @@ export const AdminGetPendingOrdersInputSchema = z.object({
   ...PaginationInputSchema,
 });
 
-export const AdminUpdateOrderStatusInputSchema = z.object({
-  orderId: ObjectIdStringSchema,
-  fulfillmentStatus: z
-    .enum(['unfulfilled', 'processing', 'shipped', 'delivered', 'cancelled'])
-    .optional(),
-  paymentStatus: z.enum(['pending', 'paid', 'failed']).optional(),
-  courierName: SafeTextSchema(60).optional(),
-  trackingId: SafeTextSchema(80).optional(),
-  courierStatus: SafeTextSchema(40).optional(),
-  estimatedDeliveryDate: SafeTextSchema(40).optional(),
-  timelineNote: SafeTextSchema(250).optional(),
-  confirmDestructive: z.boolean().optional().default(false),
-});
+export const AdminUpdateOrderStatusInputSchema = z
+  .object({
+    orderId: ObjectIdStringSchema,
+    fulfillmentStatus: z
+      .enum(['unfulfilled', 'processing', 'shipped', 'delivered', 'cancelled'])
+      .optional(),
+    paymentStatus: z.enum(['pending', 'paid', 'failed']).optional(),
+    courierName: SafeTextSchema(60).optional(),
+    trackingId: SafeTextSchema(80).optional(),
+    courierStatus: SafeTextSchema(40).optional(),
+    estimatedDeliveryDate: SafeTextSchema(40).optional(),
+    timelineNote: SafeTextSchema(250).optional(),
+    confirmDestructive: z.boolean().optional().default(false),
+  })
+  .strict();
 
 export const AdminOrderTransitionInputSchema = z.object({
   orderId: ObjectIdStringSchema,

@@ -8,7 +8,8 @@
     "start": "next start",
     "lint": "eslint",
     "test": "node --test tests/security.test.mjs tests/steadfast.test.mjs tests/ai.test.mjs tests/audit-remediation.test.mjs tests/mcp/*.test.ts",
-    "test:mcp": "node --test tests/mcp/*.test.ts"
+    "test:mcp": "node --test tests/mcp/*.test.ts",
+    "test:integration": "node --test tests/integration/*.test.ts"
   },
   "dependencies": {
     "@ai-sdk/openai": "^4.0.121",

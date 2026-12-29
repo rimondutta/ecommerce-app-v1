@@ -1,6 +1,5 @@
 import { NextResponse } from 'next/server';
-import { getServerSession } from 'next-auth';
-import { authOptions } from '@/lib/auth';
+import { requireActiveStaffSession } from '@/lib/admin-auth';
 import { uploadImage, deleteImage, isCloudinaryUrl } from '@/lib/cloudinary';
 import { validateImageBuffer, sanitizeFilename } from '@/lib/imageValidator';
 import { logger } from '@/lib/logger';
@@ -8,15 +7,13 @@ import { checkRateLimit, createRateLimitResponse } from '@/lib/ratelimit';
 
 export async function POST(req: Request) {
   try {
-    const session = await getServerSession(authOptions);
-    if (!session || !['admin', 'manager'].includes(session.user.role)) {
-      logger.security('Unauthorized image upload attempt', {
-        user: session?.user?.email || 'unauthenticated',
-      });
-      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    const auth = await requireActiveStaffSession({ req });
+    if (!auth.ok) {
+      logger.security('Unauthorized image upload attempt', { status: auth.response.status });
+      return auth.response;
     }
 
-    const rateResult = await checkRateLimit(`route:admin_upload:${session.user.email || session.user.id}`, 'upload');
+    const rateResult = await checkRateLimit(`route:admin_upload:${auth.user.email || auth.user.id}`, 'upload');
     if (!rateResult.success) {
       return createRateLimitResponse(rateResult);
     }
@@ -36,7 +33,7 @@ export async function POST(req: Request) {
     const validation = validateImageBuffer(buffer);
     if (!validation.valid) {
       logger.security('Rejected suspicious or invalid file upload', {
-        user: session.user.email,
+        user: auth.user.email,
         fileName: file.name,
         fileType: file.type,
         fileSizeBytes: buffer.length,
@@ -55,7 +52,7 @@ export async function POST(req: Request) {
     const secureUrl = await uploadImage(dataUri, 'products');
 
     logger.info('Product image successfully uploaded', {
-      user: session.user.email,
+      user: auth.user.email,
       format: validation.format,
       width: validation.width,
       height: validation.height,
@@ -82,12 +79,10 @@ export async function POST(req: Request) {
 
 export async function DELETE(req: Request) {
   try {
-    const session = await getServerSession(authOptions);
-    if (!session || !['admin', 'manager'].includes(session.user.role)) {
-      logger.security('Unauthorized image delete attempt', {
-        user: session?.user?.email || 'unauthenticated',
-      });
-      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    const auth = await requireActiveStaffSession({ req });
+    if (!auth.ok) {
+      logger.security('Unauthorized image delete attempt', { status: auth.response.status });
+      return auth.response;
     }
 
     const { url } = await req.json();
@@ -107,7 +102,7 @@ export async function DELETE(req: Request) {
     await deleteImage(url);
 
     logger.info('Cloudinary image deleted', {
-      user: session.user.email,
+      user: auth.user.email,
       url,
     });
 

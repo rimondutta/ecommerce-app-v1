@@ -110,25 +110,26 @@ export async function getBearerSession(req?: NextRequest | Request): Promise<Mob
       return null;
     }
 
-    // Verify user still exists, hasn't been revoked, and use current authoritative role from MongoDB
+    // Verify user still exists, is enabled, hasn't been revoked, and use current authoritative role from MongoDB
     await connectToDatabase();
     const userDoc = (await User.findById(userId)
-      .select('_id email name role mcpTokensInvalidBefore')
+      .select('_id email name role isDisabled mcpTokensInvalidBefore')
       .lean()) as {
       _id: { toString(): string };
       email: string;
       name?: string;
       role?: string;
+      isDisabled?: boolean;
       mcpTokensInvalidBefore?: Date | null;
     } | null;
 
-    if (!userDoc || !userDoc.email) {
+    if (!userDoc || !userDoc.email || userDoc.isDisabled) {
       return null;
     }
 
     if (userDoc.mcpTokensInvalidBefore && iatSec > 0) {
       const revokedCutoff = new Date(userDoc.mcpTokensInvalidBefore).getTime();
-      if (iatSec * 1000 < revokedCutoff) {
+      if (iatSec * 1000 <= revokedCutoff) {
         return null;
       }
     }

@@ -2,17 +2,16 @@ interface ProductImageItem { url?: string; alt?: string; [key: string]: unknown;
 import { NextResponse } from 'next/server';
 import connectToDatabase from '@/lib/db';
 import Product from '@/models/Product';
-import { getServerSession } from 'next-auth';
-import { authOptions } from '@/lib/auth';
-import { getBearerSession } from '@/lib/mobile-auth';
+import { requireActiveStaffSession } from '@/lib/admin-auth';
+import { getCorsHeaders, handleCorsPreflight } from '@/lib/cors';
 import { touchProductsTimestamp } from '@/lib/lastUpdated';
 import { deleteImage, isCloudinaryUrl } from '@/lib/cloudinary';
 import { NextRequest } from 'next/server';
 import { invalidateProduct } from '@/lib/cache/invalidation';
 
-const CORS_HEADERS = {
+const PUBLIC_GET_CORS_HEADERS = {
   'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Methods': 'GET, PUT, DELETE, OPTIONS',
+  'Access-Control-Allow-Methods': 'GET, OPTIONS',
   'Access-Control-Allow-Headers': 'Content-Type, Authorization',
 };
 
@@ -53,7 +52,7 @@ export async function GET(
     if (!product) {
       return NextResponse.json(
         { success: false, error: 'Product not found' },
-        { status: 404, headers: CORS_HEADERS }
+        { status: 404, headers: PUBLIC_GET_CORS_HEADERS }
       );
     }
 
@@ -61,7 +60,7 @@ export async function GET(
       { success: true, data: product },
       {
         headers: {
-          ...CORS_HEADERS,
+          ...PUBLIC_GET_CORS_HEADERS,
           'Cache-Control': 'public, s-maxage=60, stale-while-revalidate=3600',
         },
       }
@@ -70,7 +69,7 @@ export async function GET(
     console.error('[GET /api/products/[id]]', error);
     return NextResponse.json(
       { success: false, error: 'Internal Server Error' },
-      { status: 500, headers: CORS_HEADERS }
+      { status: 500, headers: PUBLIC_GET_CORS_HEADERS }
     );
   }
 }
@@ -82,20 +81,47 @@ export async function PUT(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
+  const cors = getCorsHeaders(req, 'GET, PUT, DELETE, OPTIONS');
   try {
-    const session =
-      (await getBearerSession(req)) ??
-      (await getServerSession(authOptions));
-
-    if (!session || !['admin', 'manager'].includes(session.user.role)) {
-      return NextResponse.json(
-        { success: false, error: 'Unauthorized' },
-        { status: 401, headers: CORS_HEADERS }
-      );
-    }
+    const auth = await requireActiveStaffSession({
+      req,
+      allowMobileBearer: true,
+      corsHeaders: cors,
+    });
+    if (!auth.ok) return auth.response;
 
     const { id } = await params;
-    const data = await req.json();
+    const raw = (await req.json()) as Record<string, unknown>;
+    const ALLOWED_FIELDS = new Set([
+      'title',
+      'slug',
+      'description',
+      'longDescription',
+      'descriptionHeading',
+      'keyFeatures',
+      'specifications',
+      'price',
+      'compareAtPrice',
+      'category',
+      'attributes',
+      'tags',
+      'images',
+      'badge',
+      'ageRange',
+      'inventory',
+      'isPublished',
+      'isFreeShipping',
+      'shippingRate',
+      'hasVariations',
+      'variationTypes',
+      'variants',
+    ]);
+    const data: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(raw || {})) {
+      if (ALLOWED_FIELDS.has(k)) {
+        data[k] = v;
+      }
+    }
 
     // Sanitize image URLs
     if (data.images && Array.isArray(data.images)) {
@@ -129,13 +155,13 @@ export async function PUT(
     if (!existingProduct) {
       return NextResponse.json(
         { success: false, error: 'Product not found' },
-        { status: 404, headers: CORS_HEADERS }
+        { status: 404, headers: cors }
       );
     }
 
     // Delete Cloudinary images that were removed in this update
     const existingUrls = existingProduct.images?.map((img: ProductImageItem) => img.url) || [];
-    const newUrls = data.images?.map((img: ProductImageItem) => img.url) || [];
+    const newUrls = (data.images as ProductImageItem[] | undefined)?.map((img: ProductImageItem) => img.url) || [];
     const urlsToDelete = existingUrls.filter(
       (url: string) => !newUrls.includes(url) && isCloudinaryUrl(url)
     );
@@ -147,7 +173,7 @@ export async function PUT(
       }
     }
 
-    const product = await Product.findByIdAndUpdate(id, data, {
+    const product = await Product.findByIdAndUpdate(id, { $set: data }, {
       new: true,
       runValidators: true,
     });
@@ -160,18 +186,18 @@ export async function PUT(
 
     return NextResponse.json(
       { success: true, data: product },
-      { headers: CORS_HEADERS }
+      { headers: cors }
     );
   } catch (error: unknown) {
     if ((error as { code?: number })?.code === 11000) {
       return NextResponse.json(
         { success: false, error: 'Product with this slug already exists' },
-        { status: 400, headers: CORS_HEADERS }
+        { status: 400, headers: cors }
       );
     }
     return NextResponse.json(
       { success: false, error: error instanceof Error ? (error as Error).message : String(error) },
-      { status: 500, headers: CORS_HEADERS }
+      { status: 500, headers: cors }
     );
   }
 }
@@ -183,17 +209,14 @@ export async function DELETE(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
+  const cors = getCorsHeaders(req, 'GET, PUT, DELETE, OPTIONS');
   try {
-    const session =
-      (await getBearerSession(req)) ??
-      (await getServerSession(authOptions));
-
-    if (!session || !['admin', 'manager'].includes(session.user.role)) {
-      return NextResponse.json(
-        { success: false, error: 'Unauthorized' },
-        { status: 401, headers: CORS_HEADERS }
-      );
-    }
+    const auth = await requireActiveStaffSession({
+      req,
+      allowMobileBearer: true,
+      corsHeaders: cors,
+    });
+    if (!auth.ok) return auth.response;
 
     const { id } = await params;
     await connectToDatabase();
@@ -202,7 +225,7 @@ export async function DELETE(
     if (!product) {
       return NextResponse.json(
         { success: false, error: 'Product not found' },
-        { status: 404, headers: CORS_HEADERS }
+        { status: 404, headers: cors }
       );
     }
 
@@ -229,16 +252,16 @@ export async function DELETE(
 
     return NextResponse.json(
       { success: true, data: { message: 'Product deleted' } },
-      { headers: CORS_HEADERS }
+      { headers: cors }
     );
   } catch (error: unknown) {
     return NextResponse.json(
       { success: false, error: error instanceof Error ? (error as Error).message : String(error) },
-      { status: 500, headers: CORS_HEADERS }
+      { status: 500, headers: cors }
     );
   }
 }
 
-export async function OPTIONS() {
-  return new NextResponse(null, { status: 200, headers: CORS_HEADERS });
+export async function OPTIONS(req: NextRequest) {
+  return handleCorsPreflight(req, 'GET, PUT, DELETE, OPTIONS');
 }

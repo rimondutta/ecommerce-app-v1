@@ -48,7 +48,7 @@ export function registerCustomerAuthTools(server: McpServer): void {
     },
     async (args: z.infer<typeof StartCustomerRegistrationInputSchema>, ctx: ServerContext) => {
       try {
-        await enforceContextRateLimit(ctx, 'oauth');
+        await enforceContextRateLimit(ctx, 'otp');
         return toToolSuccessResult(await startCustomerRegistrationService(args));
       } catch (err) {
         return toToolErrorResult(err, 'start_customer_registration');
@@ -67,7 +67,7 @@ export function registerCustomerAuthTools(server: McpServer): void {
     },
     async (args: z.infer<typeof VerifyCustomerRegistrationInputSchema>, ctx: ServerContext) => {
       try {
-        await enforceContextRateLimit(ctx, 'oauth');
+        await enforceContextRateLimit(ctx, 'otp');
         const origin = resolveCanonicalOrigin(ctx?.http?.req);
         return toToolSuccessResult(await verifyCustomerRegistrationService(args, origin));
       } catch (err) {
@@ -104,7 +104,7 @@ export function registerCustomerAuthTools(server: McpServer): void {
     },
     async (args: z.infer<typeof CustomerEmailOnlyInputSchema>, ctx: ServerContext) => {
       try {
-        await enforceContextRateLimit(ctx, 'oauth');
+        await enforceContextRateLimit(ctx, 'otp');
         return toToolSuccessResult(await resendRegistrationOtpService(args));
       } catch (err) {
         return toToolErrorResult(err, 'resend_registration_otp');
@@ -123,7 +123,7 @@ export function registerCustomerAuthTools(server: McpServer): void {
     },
     async (args: z.infer<typeof StartCustomerLoginInputSchema>, ctx: ServerContext) => {
       try {
-        await enforceContextRateLimit(ctx, 'oauth');
+        await enforceContextRateLimit(ctx, 'otp');
         const origin = resolveCanonicalOrigin(ctx?.http?.req);
         return toToolSuccessResult(await startCustomerLoginService(args, origin));
       } catch (err) {
@@ -142,7 +142,7 @@ export function registerCustomerAuthTools(server: McpServer): void {
     },
     async (args: z.infer<typeof VerifyCustomerLoginInputSchema>, ctx: ServerContext) => {
       try {
-        await enforceContextRateLimit(ctx, 'oauth');
+        await enforceContextRateLimit(ctx, 'otp');
         const origin = resolveCanonicalOrigin(ctx?.http?.req);
         return toToolSuccessResult(await verifyCustomerLoginService(args, origin));
       } catch (err) {

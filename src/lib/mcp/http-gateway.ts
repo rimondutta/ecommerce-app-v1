@@ -51,16 +51,20 @@ function finalizeResponse(
   });
 }
 
-function extractCalledToolName(parsedBody: unknown): string | null {
-  if (!parsedBody || typeof parsedBody !== 'object' || Array.isArray(parsedBody)) {
-    return null;
+function extractCalledToolNames(parsedBody: unknown): string[] {
+  const items = Array.isArray(parsedBody) ? parsedBody : [parsedBody];
+  const names: string[] = [];
+  for (const item of items) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
+    const msg = item as Record<string, unknown>;
+    if (msg.method === 'tools/call' && msg.params && typeof msg.params === 'object') {
+      const toolName = (msg.params as Record<string, unknown>).name;
+      if (typeof toolName === 'string') {
+        names.push(toolName);
+      }
+    }
   }
-  const msg = parsedBody as Record<string, unknown>;
-  if (msg.method === 'tools/call' && msg.params && typeof msg.params === 'object') {
-    const toolName = (msg.params as Record<string, unknown>).name;
-    return typeof toolName === 'string' ? toolName : null;
-  }
-  return null;
+  return names;
 }
 
 export function createMcpOptionsResponse(): Response {
@@ -68,6 +72,26 @@ export function createMcpOptionsResponse(): Response {
   applyMcpHeaders(res.headers);
   res.headers.set('Access-Control-Max-Age', '86400');
   return res;
+}
+
+/**
+ * Resolves whether ALL MCP transport calls (including initialize & tools/list)
+ * require an authenticated Bearer JWT.
+ *
+ * Security invariant:
+ * - Admin MCP (`/api/mcp/admin`) ALWAYS requires valid admin authentication (`true`),
+ *   even if `MCP_REQUIRE_AUTH=false`.
+ * - On Customer/Legacy MCP, protected customer/admin tools ALWAYS require OAuth Bearer JWT;
+ *   `MCP_REQUIRE_AUTH=true` additionally gates public catalog discovery & initialize.
+ */
+export function shouldRequireAuthAllMcpRequests(
+  serverTarget: McpServerTarget,
+  routeDefault: boolean
+): boolean {
+  if (serverTarget === 'admin') {
+    return true;
+  }
+  return routeDefault || process.env.MCP_REQUIRE_AUTH === 'true';
 }
 
 export async function executeMcpHttpGateway(opts: {
@@ -91,7 +115,7 @@ export async function executeMcpHttpGateway(opts: {
     return finalizeResponse(challenge);
   }
 
-  if (!authInfo && (opts.requireAuthAllRequests || process.env.MCP_REQUIRE_AUTH === 'true')) {
+  if (!authInfo && shouldRequireAuthAllMcpRequests(serverTarget, opts.requireAuthAllRequests)) {
     const challenge = bearerAuthChallengeResponse(
       new OAuthError(OAuthErrorCode.InvalidToken, 'Authentication required'),
       { resourceMetadataUrl }
@@ -171,8 +195,22 @@ export async function executeMcpHttpGateway(opts: {
       body: rawText,
     });
 
-    const calledTool = extractCalledToolName(parsedBody);
-    if (calledTool) {
+    if (Array.isArray(parsedBody) && parsedBody.length > 10) {
+      return finalizeResponse(
+        NextResponse.json(
+          {
+            jsonrpc: '2.0',
+            error: { code: -32600, message: 'JSON-RPC batch size cannot exceed 10 requests.' },
+            id: null,
+          },
+          { status: 400 }
+        ),
+        rl
+      );
+    }
+
+    const calledTools = extractCalledToolNames(parsedBody);
+    for (const calledTool of calledTools) {
       if (!authInfo && opts.isProtectedTool(calledTool)) {
         const challenge = bearerAuthChallengeResponse(
           new OAuthError(
@@ -193,7 +231,7 @@ export async function executeMcpHttpGateway(opts: {
           ip,
         });
         const reqId =
-          parsedBody && typeof parsedBody === 'object' && 'id' in parsedBody
+          parsedBody && typeof parsedBody === 'object' && !Array.isArray(parsedBody) && 'id' in parsedBody
             ? (parsedBody as { id: unknown }).id
             : null;
         return finalizeResponse(

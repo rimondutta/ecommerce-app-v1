@@ -30,23 +30,23 @@ export async function resolveUserSession(
     return null;
   }
 
-  let userId = webSession.user.id;
-  if (!userId || !mongoose.Types.ObjectId.isValid(userId)) {
-    await connectToDatabase();
-    const userDoc = (await User.findOne({ email: webSession.user.email.toLowerCase() })
-      .select('_id role name email')
-      .lean()) as { _id?: { toString(): string }; role?: string; name?: string } | null;
+  await connectToDatabase();
+  const userDoc = (
+    webSession.user.id && mongoose.Types.ObjectId.isValid(webSession.user.id)
+      ? await User.findById(webSession.user.id).select('_id role name email isDisabled').lean()
+      : await User.findOne({ email: webSession.user.email.toLowerCase() })
+          .select('_id role name email isDisabled')
+          .lean()
+  ) as { _id?: { toString(): string }; role?: string; name?: string; email?: string; isDisabled?: boolean } | null;
 
-    if (!userDoc?._id) {
-      return null;
-    }
-    userId = userDoc._id.toString();
+  if (!userDoc?._id || !userDoc.email || userDoc.isDisabled) {
+    return null;
   }
 
   return {
-    id: userId,
-    email: webSession.user.email,
-    name: webSession.user.name ?? undefined,
-    role: webSession.user.role || 'customer',
+    id: userDoc._id.toString(),
+    email: userDoc.email,
+    name: userDoc.name || webSession.user.name || undefined,
+    role: userDoc.role || 'customer',
   };
 }

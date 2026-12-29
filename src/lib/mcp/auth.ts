@@ -26,25 +26,40 @@ import type { McpPrincipal, McpScope, McpServerTarget } from '@/lib/mcp/context'
 async function isTokenRevoked(
   jti: string,
   userId: string,
-  issuedAtSec: number
+  issuedAtMs: number,
+  tokenVersion?: number
 ): Promise<{ revoked: boolean; userRole?: string; userEmail?: string; userName?: string }> {
+  // Redis is used strictly as an early-reject acceleration check; authoritative
+  // MongoDB verification is ALWAYS performed so stale Redis caches never authorize revoked tokens.
   if (hasRedis && redis) {
     try {
-      const [jtiFlag, userRevokedBeforeRaw] = await Promise.all([
+      const [jtiFlag, userRevokedBeforeRaw, redisVersionRaw] = await Promise.all([
         redis.get<string>(`mcp:revoked:${jti}`),
         redis.get<string>(`mcp:user_revoked_before:${userId}`),
+        redis.get<string>(`mcp:user_token_version:${userId}`),
       ]);
       if (jtiFlag) {
         return { revoked: true };
       }
       if (userRevokedBeforeRaw) {
         const cutoffMs = Number(userRevokedBeforeRaw);
-        if (Number.isFinite(cutoffMs) && issuedAtSec * 1000 < cutoffMs) {
+        if (Number.isFinite(cutoffMs) && issuedAtMs <= cutoffMs) {
           return { revoked: true };
         }
       }
+      if (redisVersionRaw !== null && redisVersionRaw !== undefined) {
+        const minVersion = Number(redisVersionRaw);
+        if (Number.isFinite(minVersion)) {
+          if (tokenVersion === undefined && minVersion > 0) {
+            return { revoked: true };
+          }
+          if (typeof tokenVersion === 'number' && tokenVersion < minVersion) {
+            return { revoked: true };
+          }
+        }
+      }
     } catch {
-      // Fall through to MongoDB authoritative check
+      // Fail closed to authoritative MongoDB verification below
     }
   }
 
@@ -52,22 +67,35 @@ async function isTokenRevoked(
   const [revokedDoc, userDoc] = await Promise.all([
     McpRevokedToken.findOne({ jti }).select('_id').lean(),
     User.findById(userId)
-      .select('email name role mcpTokensInvalidBefore')
+      .select('email name role isDisabled mcpTokensInvalidBefore mcpTokenVersion')
       .lean() as Promise<{
       email?: string;
       name?: string;
       role?: string;
+      isDisabled?: boolean;
       mcpTokensInvalidBefore?: Date | null;
+      mcpTokenVersion?: number;
     } | null>,
   ]);
 
-  if (revokedDoc || !userDoc || !userDoc.email) {
+  if (revokedDoc || !userDoc || !userDoc.email || userDoc.isDisabled) {
+    return { revoked: true };
+  }
+
+  const dbTokenVersion = Number(userDoc.mcpTokenVersion ?? 0);
+  if (typeof tokenVersion === 'number') {
+    if (tokenVersion !== dbTokenVersion) {
+      return { revoked: true };
+    }
+  } else if (dbTokenVersion > 0) {
+    // Migration rule: legacy tokens without a `tv` claim remain valid only while account
+    // token version is still 0 (and within short 15m TTL / cutoff); any revocation invalidates them.
     return { revoked: true };
   }
 
   if (userDoc.mcpTokensInvalidBefore) {
     const cutoffMs = new Date(userDoc.mcpTokensInvalidBefore).getTime();
-    if (issuedAtSec * 1000 < cutoffMs) {
+    if (issuedAtMs <= cutoffMs) {
       return { revoked: true };
     }
   }
@@ -116,6 +144,10 @@ export function createMcpTokenVerifier(
         const sub = typeof payload.sub === 'string' ? payload.sub : '';
         const jti = typeof payload.jti === 'string' ? payload.jti : '';
         const iat = typeof payload.iat === 'number' ? payload.iat : 0;
+        const iatMs =
+          typeof payload.iat_ms === 'number' && Number.isFinite(payload.iat_ms)
+            ? payload.iat_ms
+            : iat * 1000;
         const exp = typeof payload.exp === 'number' ? payload.exp : undefined;
         const clientId = typeof payload.client_id === 'string' ? payload.client_id : 'unknown';
         const authMethod =
@@ -129,7 +161,15 @@ export function createMcpTokenVerifier(
           throw new OAuthError(OAuthErrorCode.InvalidToken, 'Token missing required security claims');
         }
 
-        const dbCheck = await isTokenRevoked(jti, sub, iat);
+        let tokenVersion: number | undefined;
+        if (payload.tv !== undefined) {
+          if (typeof payload.tv !== 'number' || !Number.isInteger(payload.tv) || payload.tv < 0) {
+            throw new OAuthError(OAuthErrorCode.InvalidToken, 'Malformed token version claim');
+          }
+          tokenVersion = payload.tv;
+        }
+
+        const dbCheck = await isTokenRevoked(jti, sub, iatMs, tokenVersion);
         if (dbCheck.revoked || !dbCheck.userEmail) {
           throw new OAuthError(OAuthErrorCode.InvalidToken, 'Token has been revoked or user is invalid');
         }

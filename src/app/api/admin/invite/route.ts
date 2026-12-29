@@ -1,9 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getServerSession } from 'next-auth';
 import crypto from 'crypto';
-import { authOptions } from '@/lib/auth';
+import { requireActiveStaffSession } from '@/lib/admin-auth';
 import connectToDatabase from '@/lib/db';
 import User from '@/models/User';
+import { revokeAllUserMcpTokens } from '@/lib/mcp/oauth';
 import bcrypt from 'bcryptjs';
 import nodemailer from 'nodemailer';
 import { logger } from '@/lib/logger';
@@ -29,10 +29,8 @@ function generateSecureInviteToken(): { rawToken: string; tokenHash: string; exp
 // GET: List all admin/manager users
 export async function GET() {
   try {
-    const session = await getServerSession(authOptions);
-    if (!session || session.user.role !== 'admin') {
-      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-    }
+    const auth = await requireActiveStaffSession({ adminOnly: true });
+    if (!auth.ok) return auth.response;
 
     await connectToDatabase();
 
@@ -54,10 +52,8 @@ export async function GET() {
 // POST: Invite a new admin/manager via single-use expiring setup token (no plaintext temp password)
 export async function POST(req: NextRequest) {
   try {
-    const session = await getServerSession(authOptions);
-    if (!session || session.user.role !== 'admin') {
-      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-    }
+    const auth = await requireActiveStaffSession({ req, adminOnly: true });
+    if (!auth.ok) return auth.response;
 
     const { email, name, role } = await req.json();
 
@@ -147,10 +143,8 @@ export async function POST(req: NextRequest) {
 // PATCH: Resend / regenerate single-use setup token for an admin/manager (no plaintext password)
 export async function PATCH(req: NextRequest) {
   try {
-    const session = await getServerSession(authOptions);
-    if (!session || session.user.role !== 'admin') {
-      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-    }
+    const auth = await requireActiveStaffSession({ req, adminOnly: true });
+    if (!auth.ok) return auth.response;
 
     const { userId } = await req.json();
 
@@ -168,8 +162,8 @@ export async function PATCH(req: NextRequest) {
     const { rawToken, tokenHash, expiresAt } = generateSecureInviteToken();
     user.inviteTokenHash = tokenHash;
     user.inviteTokenExpiresAt = expiresAt;
-    user.mcpTokensInvalidBefore = new Date();
     await user.save();
+    await revokeAllUserMcpTokens(userId, auth.user.id).catch(() => undefined);
 
     const baseUrl = getAppBaseUrl();
     const setupUrl = `${baseUrl}/accept-invite?token=${encodeURIComponent(rawToken)}`;
@@ -210,10 +204,8 @@ export async function PATCH(req: NextRequest) {
 // DELETE: Remove an admin user
 export async function DELETE(req: NextRequest) {
   try {
-    const session = await getServerSession(authOptions);
-    if (!session || session.user.role !== 'admin') {
-      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-    }
+    const auth = await requireActiveStaffSession({ req, adminOnly: true });
+    if (!auth.ok) return auth.response;
 
     const { searchParams } = new URL(req.url);
     const userId = searchParams.get('id');
@@ -222,7 +214,7 @@ export async function DELETE(req: NextRequest) {
       return NextResponse.json({ error: 'User ID required' }, { status: 400 });
     }
 
-    if (userId === session.user.id) {
+    if (userId === auth.user.id) {
       return NextResponse.json(
         { error: 'You cannot remove yourself' },
         { status: 400 }
@@ -230,6 +222,7 @@ export async function DELETE(req: NextRequest) {
     }
 
     await connectToDatabase();
+    await revokeAllUserMcpTokens(userId, auth.user.id).catch(() => undefined);
     await User.findByIdAndDelete(userId);
 
     return NextResponse.json({ success: true, message: 'Admin removed' });

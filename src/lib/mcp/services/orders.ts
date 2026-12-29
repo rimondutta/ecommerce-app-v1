@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import mongoose from 'mongoose';
 import * as z from 'zod/v4';
-import dbConnect from '@/lib/db';
+import dbConnect, { runMongoTransaction } from '@/lib/db';
 import Order from '@/models/Order';
 import Cart from '@/models/Cart';
 import User from '@/models/User';
@@ -516,22 +516,32 @@ export async function createMcpOrderService(
   }
 
   try {
-    await IdempotencyKey.findOneAndUpdate(
-      { scopeKey },
-      {
-        $setOnInsert: {
-          scopeKey,
-          operation: 'create_order',
-          actorId: principal.userId,
-          requestHash,
-          status: 'in_progress',
-          expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000),
-        },
-      },
-      { upsert: true, new: true }
-    );
+    // Atomic unique-index insert guarantees only one concurrent request claims this idempotency key
+    await IdempotencyKey.create({
+      scopeKey,
+      operation: 'create_order',
+      actorId: principal.userId,
+      requestHash,
+      status: 'in_progress',
+      expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000),
+    });
   } catch (dupErr: unknown) {
     if ((dupErr as { code?: number })?.code === 11000) {
+      const concurrent = (await IdempotencyKey.findOne({ scopeKey }).lean()) as {
+        status?: string;
+        requestHash?: string;
+        responseData?: Record<string, unknown>;
+      } | null;
+      if (concurrent && concurrent.requestHash !== requestHash) {
+        throw new McpDomainError(
+          'DUPLICATE_ORDER',
+          'Idempotency key was already used with different order parameters.',
+          409
+        );
+      }
+      if (concurrent?.status === 'completed' && concurrent.responseData) {
+        return { ...concurrent.responseData, idempotentReplay: true };
+      }
       throw new McpDomainError(
         'DUPLICATE_ORDER',
         'Concurrent duplicate order request rejected.',
@@ -664,35 +674,55 @@ export async function cancelCustomerOrderService(
     );
   }
 
-  const updated = (await Order.findOneAndUpdate(
-    {
-      _id: orderId,
-      customerEmail: { $in: emailVariants },
-      fulfillmentStatus: { $in: ['unfulfilled', 'processing'] },
-    },
-    {
-      $set: { fulfillmentStatus: 'cancelled' },
-      $push: {
-        deliveryTimeline: {
-          status: 'cancelled',
-          title: 'Order Cancelled by Customer',
-          timestamp: new Date(),
-          description: input.reason,
+  let previousStatus: 'unfulfilled' | 'processing' | 'shipped' | 'delivered' | 'cancelled' | undefined;
+  let invoiceNumber: string | null = null;
+
+  await runMongoTransaction(async (txSession) => {
+    const sessionOpt = txSession ? { session: txSession } : undefined;
+    const updated = (await Order.findOneAndUpdate(
+      {
+        _id: orderId,
+        customerEmail: { $in: emailVariants },
+        fulfillmentStatus: { $in: ['unfulfilled', 'processing'] },
+      },
+      {
+        $set: { fulfillmentStatus: 'cancelled' },
+        $push: {
+          deliveryTimeline: {
+            status: 'cancelled',
+            title: 'Order Cancelled by Customer',
+            timestamp: new Date(),
+            description: input.reason,
+          },
         },
       },
-    },
-    { new: true }
-  ).lean()) as unknown as OrderSummaryDoc | null;
+      { new: false, ...(sessionOpt || {}) }
+    ).lean()) as unknown as OrderSummaryDoc | null;
 
-  if (!updated) {
-    throw new McpDomainError(
-      'CONFLICT',
-      'Order status changed concurrently and could not be cancelled.',
-      409
-    );
-  }
+    if (!updated) {
+      throw new McpDomainError(
+        'CONFLICT',
+        'Order status changed concurrently and could not be cancelled.',
+        409
+      );
+    }
 
-  await restoreOrderInventory(String(orderId));
+    previousStatus = updated.fulfillmentStatus;
+    invoiceNumber = updated.invoiceNumber || null;
+
+    try {
+      await restoreOrderInventory(String(orderId), txSession);
+    } catch (restoreErr) {
+      if (!txSession) {
+        // Standalone fallback compensation if stock restore threw outside transaction
+        await Order.updateOne(
+          { _id: orderId },
+          { $set: { fulfillmentStatus: updated.fulfillmentStatus } }
+        ).catch(() => undefined);
+      }
+      throw restoreErr;
+    }
+  });
 
   await AuditLog.create({
     category: 'order',
@@ -701,7 +731,7 @@ export async function cancelCustomerOrderService(
     actorRole: principal.role,
     targetType: 'Order',
     targetId: String(orderId),
-    previousValue: { fulfillmentStatus: existing.fulfillmentStatus },
+    previousValue: { fulfillmentStatus: previousStatus || existing.fulfillmentStatus },
     newValue: { fulfillmentStatus: 'cancelled' },
     reason: input.reason,
     source: 'mcp',
@@ -710,8 +740,8 @@ export async function cancelCustomerOrderService(
   return {
     cancelled: true,
     orderId: String(orderId),
-    invoiceNumber: updated.invoiceNumber || null,
-    previousStatus: existing.fulfillmentStatus,
+    invoiceNumber,
+    previousStatus: previousStatus || existing.fulfillmentStatus,
     fulfillmentStatus: 'cancelled',
     inventoryRestored: true,
   };

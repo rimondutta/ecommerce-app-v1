@@ -45,13 +45,14 @@ export async function POST(req: Request) {
     }
 
     await connectToDatabase();
-    const user = (await User.findById(session.user.id).select('email role').lean()) as {
+    const user = (await User.findById(session.user.id).select('email role isDisabled').lean()) as {
       _id: { toString(): string };
       email: string;
       role?: string;
+      isDisabled?: boolean;
     } | null;
 
-    if (!user || !['admin', 'manager'].includes(user.role || '')) {
+    if (!user || user.isDisabled || !['admin', 'manager'].includes(user.role || '')) {
       return NextResponse.json({ error: 'Forbidden: Active admin role required' }, { status: 403 });
     }
 
@@ -118,11 +119,12 @@ export async function DELETE(req: Request) {
     }
 
     await connectToDatabase();
-    const actor = (await User.findById(session.user.id).select('role').lean()) as {
+    const actor = (await User.findById(session.user.id).select('role isDisabled').lean()) as {
       role?: string;
+      isDisabled?: boolean;
     } | null;
 
-    if (!actor || !['admin', 'manager'].includes(actor.role || '')) {
+    if (!actor || actor.isDisabled || !['admin', 'manager'].includes(actor.role || '')) {
       return NextResponse.json({ error: 'Forbidden: Active admin role required' }, { status: 403 });
     }
 

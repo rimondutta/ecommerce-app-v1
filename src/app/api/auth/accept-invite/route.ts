@@ -47,6 +47,9 @@ export async function POST(req: Request) {
         inviteTokenExpiresAt: { $gt: new Date() },
       },
       {
+        $inc: {
+          mcpTokenVersion: 1,
+        },
         $set: {
           password: hashedPassword,
           mcpTokensInvalidBefore: new Date(),

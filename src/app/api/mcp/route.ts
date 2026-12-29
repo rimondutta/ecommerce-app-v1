@@ -60,16 +60,20 @@ function finalizeResponse(
   });
 }
 
-function extractCalledToolName(parsedBody: unknown): string | null {
-  if (!parsedBody || typeof parsedBody !== 'object' || Array.isArray(parsedBody)) {
-    return null;
+function extractCalledToolNames(parsedBody: unknown): string[] {
+  const items = Array.isArray(parsedBody) ? parsedBody : [parsedBody];
+  const names: string[] = [];
+  for (const item of items) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
+    const msg = item as Record<string, unknown>;
+    if (msg.method === 'tools/call' && msg.params && typeof msg.params === 'object') {
+      const toolName = (msg.params as Record<string, unknown>).name;
+      if (typeof toolName === 'string') {
+        names.push(toolName);
+      }
+    }
   }
-  const msg = parsedBody as Record<string, unknown>;
-  if (msg.method === 'tools/call' && msg.params && typeof msg.params === 'object') {
-    const toolName = (msg.params as Record<string, unknown>).name;
-    return typeof toolName === 'string' ? toolName : null;
-  }
-  return null;
+  return names;
 }
 
 export async function OPTIONS() {
@@ -174,9 +178,23 @@ async function handleMcpRequest(request: Request): Promise<Response> {
       body: rawText,
     });
 
+    if (Array.isArray(parsedBody) && parsedBody.length > 10) {
+      return finalizeResponse(
+        NextResponse.json(
+          {
+            jsonrpc: '2.0',
+            error: { code: -32600, message: 'JSON-RPC batch size cannot exceed 10 requests.' },
+            id: null,
+          },
+          { status: 400 }
+        ),
+        rl
+      );
+    }
+
     // Enforce HTTP gateway authorization before dispatch
-    const calledTool = extractCalledToolName(parsedBody);
-    if (calledTool) {
+    const calledTools = extractCalledToolNames(parsedBody);
+    for (const calledTool of calledTools) {
       if (!authInfo && isProtectedMcpTool(calledTool)) {
         const challenge = bearerAuthChallengeResponse(
           new OAuthError(
@@ -197,7 +215,7 @@ async function handleMcpRequest(request: Request): Promise<Response> {
           ip,
         });
         const reqId =
-          parsedBody && typeof parsedBody === 'object' && 'id' in parsedBody
+          parsedBody && typeof parsedBody === 'object' && !Array.isArray(parsedBody) && 'id' in parsedBody
             ? (parsedBody as { id: unknown }).id
             : null;
         return finalizeResponse(

@@ -135,7 +135,7 @@ test('MCP Role-Based Authorization & Privilege Escalation Prevention', async (t)
     assert.ok(createdUser);
     assert.equal(createdUser.role, 'customer');
 
-    // 2. OAuth DCR does not grant admin scopes even if requested
+    // 2. OAuth DCR does not grant ANY store or admin scopes even if requested
     const dcrRes = await registerClientPost(
       new Request('https://toyhourse.shop/api/mcp/oauth/register', {
         method: 'POST',
@@ -143,13 +143,37 @@ test('MCP Role-Based Authorization & Privilege Escalation Prevention', async (t)
         body: JSON.stringify({
           client_name: 'Self-Reg Client',
           redirect_uris: ['https://chatgpt.com/connector_platform_oauth_redirect'],
-          scope: 'mcp:read mcp:admin',
+          scope: 'mcp:read mcp:orders mcp:admin mcp:admin:products',
         }),
       })
     );
     assert.equal(dcrRes.status, 201);
     const dcrBody = await dcrRes.json();
-    assert.equal(String(dcrBody.scope).includes('mcp:admin'), false);
+    assert.equal(dcrBody.scope, '');
+    const storedLegacyClient = store.oauthClients.docs.find((c) => c.clientId === dcrBody.client_id);
+    assert.ok(storedLegacyClient);
+    assert.deepEqual(storedLegacyClient.scopes, []);
+
+    const { POST: adminRegisterClientPost } = await import('@/app/api/mcp/admin/oauth/register/route');
+    const adminDcrRes = await adminRegisterClientPost(
+      new Request('https://toyhourse.shop/api/mcp/admin/oauth/register', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-forwarded-for': '203.0.113.92' },
+        body: JSON.stringify({
+          client_name: 'Untrusted Admin DCR Client',
+          redirect_uris: ['https://claude.ai/api/mcp/auth_callback'],
+          scope: 'mcp:admin mcp:admin:products mcp:admin:orders',
+        }),
+      })
+    );
+    assert.equal(adminDcrRes.status, 201);
+    const adminDcrBody = await adminDcrRes.json();
+    assert.equal(adminDcrBody.scope, '');
+    const storedAdminClient = store.oauthClients.docs.find(
+      (c) => c.clientId === adminDcrBody.client_id
+    );
+    assert.ok(storedAdminClient);
+    assert.deepEqual(storedAdminClient.scopes, []);
 
     // 3. Newly registered customer token hides admin tools in tools/list & blocks execution (403)
     const newCustToken = await issueTestToken({
@@ -264,6 +288,235 @@ test('MCP Role-Based Authorization & Privilege Escalation Prevention', async (t)
     const userDoc = await User.findById(ids.customerId).select('role').lean();
     assert.equal((userDoc as { role?: string }).role, 'customer');
     assert.equal(store.users.docs.some((u) => u._id.toHexString() === ids.customerId && u.role === 'admin'), false);
+  });
+
+  await t.test('HTTP OAuth authorize & consent SSR guard enforce live DB role verification and reject customer escalation', async () => {
+    const { ids } = await setupMcpTestEnv();
+    const { encode } = await import('next-auth/jwt');
+    const { McpOAuthClient } = await import('@/models/McpOAuth');
+    const { getVerifiedAuthorizeSession } = await import('@/lib/mcp/auth-page');
+    const { POST: legacyAuthzPost } = await import('@/app/api/mcp/oauth/authorize/route');
+    const { POST: adminAuthzPost } = await import('@/app/api/mcp/admin/oauth/authorize/route');
+    const { POST: customerAuthzPost } = await import('@/app/api/mcp/customer/oauth/authorize/route');
+    const { revokeAllUserMcpTokens, issueMcpAccessToken } = await import('@/lib/mcp/oauth');
+    const { callTargetToolViaMcp } = await import('./helpers.mjs');
+
+    await McpOAuthClient.create({
+      clientId: 'authz-test-admin-client',
+      serverTarget: 'admin',
+      clientName: 'Admin Authz Test',
+      redirectUris: ['https://claude.ai/api/mcp/auth_callback'],
+      tokenEndpointAuthMethod: 'none',
+    });
+    await McpOAuthClient.create({
+      clientId: 'authz-test-cust-client',
+      serverTarget: 'customer',
+      clientName: 'Customer Authz Test',
+      redirectUris: ['https://claude.ai/api/mcp/auth_callback'],
+      tokenEndpointAuthMethod: 'none',
+    });
+    await McpOAuthClient.create({
+      clientId: 'authz-test-legacy-client',
+      serverTarget: 'legacy',
+      clientName: 'Legacy Authz Test',
+      redirectUris: ['https://chatgpt.com/connector_platform_oauth_redirect'],
+      tokenEndpointAuthMethod: 'none',
+    });
+
+    const verifier = 'authz-http-pkce-verifier-abcdefghijklmnopqrstuvwxyz-0123456';
+    const challenge = crypto.createHash('sha256').update(verifier).digest('base64url');
+    const secret = process.env.NEXTAUTH_SECRET as string;
+
+    const withNextAuthSession = async (
+      tokenPayload: { id: string; email: string; role: 'admin' | 'manager' | 'customer' },
+      fn: () => Promise<void>
+    ) => {
+      const encoded = await encode({
+        token: {
+          sub: tokenPayload.id,
+          id: tokenPayload.id,
+          email: tokenPayload.email,
+          role: tokenPayload.role,
+          name: 'Test Session User',
+        },
+        secret,
+      });
+      const g = globalThis as unknown as {
+        __TOYHOURSE_TEST_COOKIES__?: Array<{ name: string; value: string }>;
+        __TOYHOURSE_TEST_HEADERS__?: Headers;
+      };
+      g.__TOYHOURSE_TEST_COOKIES__ = [
+        { name: 'next-auth.session-token', value: encoded },
+        { name: '__Secure-next-auth.session-token', value: encoded },
+      ];
+      g.__TOYHOURSE_TEST_HEADERS__ = new Headers({ host: 'toyhourse.shop' });
+      try {
+        await fn();
+      } finally {
+        delete g.__TOYHOURSE_TEST_COOKIES__;
+        delete g.__TOYHOURSE_TEST_HEADERS__;
+      }
+    };
+
+    // 1. Even if a stale NextAuth cookie claims role='admin' for a customer ID,
+    // getVerifiedAuthorizeSession & all authorize POST routes check live MongoDB User.role!
+    await withNextAuthSession(
+      { id: ids.customerId, email: 'rahim@example.com', role: 'admin' },
+      async () => {
+        const ssrSession = await getVerifiedAuthorizeSession();
+        assert.equal(ssrSession.authenticated, true);
+        assert.equal(ssrSession.verifiedRole, 'customer');
+        assert.equal(ssrSession.isVerifiedAdmin, false);
+
+        const adminAttempt = await adminAuthzPost(
+          new Request('https://toyhourse.shop/api/mcp/admin/oauth/authorize', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json', 'x-forwarded-for': '203.0.113.95' },
+            body: JSON.stringify({
+              decision: 'approve',
+              approveAdmin: true,
+              response_type: 'code',
+              client_id: 'authz-test-admin-client',
+              redirect_uri: 'https://claude.ai/api/mcp/auth_callback',
+              code_challenge: challenge,
+              code_challenge_method: 'S256',
+              scope: 'mcp:admin mcp:admin:products',
+              resource: 'https://toyhourse.shop/api/mcp/admin',
+            }),
+          })
+        );
+        assert.equal(adminAttempt.status, 403);
+
+        const custEscalate = await customerAuthzPost(
+          new Request('https://toyhourse.shop/api/mcp/customer/oauth/authorize', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json', 'x-forwarded-for': '203.0.113.96' },
+            body: JSON.stringify({
+              decision: 'approve',
+              response_type: 'code',
+              client_id: 'authz-test-cust-client',
+              redirect_uri: 'https://claude.ai/api/mcp/auth_callback',
+              code_challenge: challenge,
+              code_challenge_method: 'S256',
+              scope: 'mcp:customer mcp:admin:products',
+              resource: 'https://toyhourse.shop/api/mcp/customer',
+            }),
+          })
+        );
+        assert.equal(custEscalate.status, 403);
+
+        const legacyEscalate = await legacyAuthzPost(
+          new Request('https://toyhourse.shop/api/mcp/oauth/authorize', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json', 'x-forwarded-for': '203.0.113.97' },
+            body: JSON.stringify({
+              decision: 'approve',
+              approveAdmin: false,
+              response_type: 'code',
+              client_id: 'authz-test-legacy-client',
+              redirect_uri: 'https://chatgpt.com/connector_platform_oauth_redirect',
+              code_challenge: challenge,
+              code_challenge_method: 'S256',
+              scope: 'mcp:read mcp:admin:orders',
+              resource: 'https://toyhourse.shop/api/mcp',
+            }),
+          })
+        );
+        assert.equal(legacyEscalate.status, 403);
+      }
+    );
+
+    // 2. Real verified admin succeeds on SSR check & Admin OAuth authorize, and Customer MCP still blocks mcp:admin!
+    await withNextAuthSession(
+      { id: ids.adminId, email: 'admin@toyhourse.shop', role: 'admin' },
+      async () => {
+        const ssrAdmin = await getVerifiedAuthorizeSession();
+        assert.equal(ssrAdmin.authenticated, true);
+        assert.equal(ssrAdmin.verifiedRole, 'admin');
+        assert.equal(ssrAdmin.isVerifiedAdmin, true);
+
+        const adminOk = await adminAuthzPost(
+          new Request('https://toyhourse.shop/api/mcp/admin/oauth/authorize', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json', 'x-forwarded-for': '203.0.113.98' },
+            body: JSON.stringify({
+              decision: 'approve',
+              approveAdmin: true,
+              response_type: 'code',
+              client_id: 'authz-test-admin-client',
+              redirect_uri: 'https://claude.ai/api/mcp/auth_callback',
+              code_challenge: challenge,
+              code_challenge_method: 'S256',
+              scope: 'mcp:admin mcp:admin:analytics',
+              resource: 'https://toyhourse.shop/api/mcp/admin',
+            }),
+          })
+        );
+        assert.equal(adminOk.status, 200);
+        const okJson = await adminOk.json();
+        assert.ok(String(okJson.redirectTo).includes('code='));
+
+        // Customer MCP refuses mcp:admin even for an admin account
+        const adminOnCustomerMcp = await customerAuthzPost(
+          new Request('https://toyhourse.shop/api/mcp/customer/oauth/authorize', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json', 'x-forwarded-for': '203.0.113.99' },
+            body: JSON.stringify({
+              decision: 'approve',
+              response_type: 'code',
+              client_id: 'authz-test-cust-client',
+              redirect_uri: 'https://claude.ai/api/mcp/auth_callback',
+              code_challenge: challenge,
+              code_challenge_method: 'S256',
+              scope: 'mcp:customer mcp:admin',
+              resource: 'https://toyhourse.shop/api/mcp/customer',
+            }),
+          })
+        );
+        assert.equal(adminOnCustomerMcp.status, 403);
+      }
+    );
+
+    // 3. Same-second iat_ms revocation invalidates prior token immediately AND allows fresh post-revocation token
+    const preRevoke = await issueMcpAccessToken({
+      origin: 'https://toyhourse.shop',
+      userId: ids.adminId,
+      email: 'admin@toyhourse.shop',
+      role: 'admin',
+      scopes: ['mcp:admin', 'mcp:admin:analytics'],
+      clientId: 'authz-test-admin-client',
+      authMethod: 'oauth_jwt',
+      serverTarget: 'admin',
+    });
+    await new Promise((r) => setTimeout(r, 15));
+    await revokeAllUserMcpTokens(ids.adminId);
+    await new Promise((r) => setTimeout(r, 15));
+    const postRevoke = await issueMcpAccessToken({
+      origin: 'https://toyhourse.shop',
+      userId: ids.adminId,
+      email: 'admin@toyhourse.shop',
+      role: 'admin',
+      scopes: ['mcp:admin', 'mcp:admin:analytics'],
+      clientId: 'authz-test-admin-client',
+      authMethod: 'oauth_jwt',
+      serverTarget: 'admin',
+    });
+
+    const staleCall = await callTargetToolViaMcp(
+      'admin',
+      'admin_sales_summary',
+      { days: 7 },
+      preRevoke.accessToken
+    );
+    assert.equal(staleCall.httpStatus, 401);
+
+    const freshCall = await callTargetToolViaMcp(
+      'admin',
+      'admin_sales_summary',
+      { days: 7 },
+      postRevoke.accessToken
+    );
+    assert.equal(freshCall.isError, false);
   });
 });
 

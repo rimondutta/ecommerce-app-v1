@@ -11,10 +11,19 @@ import { cleanEnv } from '@/lib/env';
 
 export function getJwtSecret(): string {
   const secret = cleanEnv(process.env.NEXTAUTH_SECRET);
+  const isRuntimeProduction =
+    process.env.NODE_ENV === 'production' &&
+    process.env.NEXT_PHASE !== 'phase-production-build';
 
   if (!secret) {
     throw new Error(
       'FATAL: NEXTAUTH_SECRET is not configured. Authentication operations cannot proceed securely.'
+    );
+  }
+
+  if (isRuntimeProduction && secret.length < 32) {
+    throw new Error(
+      'FATAL: NEXTAUTH_SECRET must be at least 32 characters long in production.'
     );
   }
 

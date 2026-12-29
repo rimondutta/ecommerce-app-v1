@@ -3,6 +3,8 @@ import { getServerSession } from 'next-auth';
 import { authOptions } from '@/lib/auth';
 import connectToDatabase from '@/lib/db';
 import User from '@/models/User';
+import { revokeAllUserMcpTokens } from '@/lib/mcp/oauth';
+import { McpOAuthRefreshToken } from '@/models/McpOAuth';
 import bcrypt from 'bcryptjs';
 
 // GET: List all staff (admins and managers)
@@ -69,6 +71,17 @@ export async function POST(req: NextRequest) {
     const assignedRole = role === 'manager' ? 'manager' : 'admin';
 
     await connectToDatabase();
+
+    const actor = (await User.findById(session.user.id).select('role isDisabled').lean()) as {
+      role?: string;
+      isDisabled?: boolean;
+    } | null;
+    if (!actor || actor.isDisabled || actor.role !== 'admin') {
+      return NextResponse.json(
+        { error: 'Unauthorized: Only active administrators can create new staff accounts.' },
+        { status: 403 }
+      );
+    }
 
     // Check for existing user
     const existing = await User.findOne({ email: cleanEmail });
@@ -140,11 +153,24 @@ export async function DELETE(req: NextRequest) {
 
     await connectToDatabase();
 
+    const actor = (await User.findById(session.user.id).select('role isDisabled').lean()) as {
+      role?: string;
+      isDisabled?: boolean;
+    } | null;
+    if (!actor || actor.isDisabled || actor.role !== 'admin') {
+      return NextResponse.json(
+        { error: 'Permission denied: Active administrator privileges required.' },
+        { status: 403 }
+      );
+    }
+
     const targetUser = await User.findById(userId);
     if (!targetUser) {
       return NextResponse.json({ error: 'User not found or already deleted.' }, { status: 404 });
     }
 
+    await revokeAllUserMcpTokens(userId, session.user.id).catch(() => undefined);
+    await McpOAuthRefreshToken.deleteMany({ userId }).catch(() => undefined);
     await User.findByIdAndDelete(userId);
 
     return NextResponse.json({

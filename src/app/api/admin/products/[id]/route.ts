@@ -1,8 +1,7 @@
 import { NextResponse } from 'next/server';
 import { revalidatePath } from 'next/cache';
-import { getServerSession } from 'next-auth';
 import mongoose from 'mongoose';
-import { authOptions } from '@/lib/auth';
+import { requireActiveStaffSession } from '@/lib/admin-auth';
 import connectToDatabase from '@/lib/db';
 import Product from '@/models/Product';
 import { deleteImage, isCloudinaryUrl } from '@/lib/cloudinary';
@@ -13,10 +12,8 @@ export async function GET(
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
-    const session = await getServerSession(authOptions);
-    if (!session || !['admin', 'manager'].includes(session.user.role)) {
-      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-    }
+    const auth = await requireActiveStaffSession({ req });
+    if (!auth.ok) return auth.response;
 
     await connectToDatabase();
     const { id } = await params;
@@ -44,13 +41,41 @@ export async function PUT(
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
-    const session = await getServerSession(authOptions);
-    if (!session || !['admin', 'manager'].includes(session.user.role)) {
-      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    const auth = await requireActiveStaffSession({ req });
+    if (!auth.ok) return auth.response;
+
+    const raw = (await req.json()) as Record<string, unknown>;
+    const ALLOWED_FIELDS = new Set([
+      'title',
+      'slug',
+      'description',
+      'longDescription',
+      'descriptionHeading',
+      'keyFeatures',
+      'specifications',
+      'price',
+      'compareAtPrice',
+      'category',
+      'attributes',
+      'tags',
+      'images',
+      'badge',
+      'ageRange',
+      'inventory',
+      'isPublished',
+      'isFreeShipping',
+      'shippingRate',
+      'hasVariations',
+      'variationTypes',
+      'variants',
+    ]);
+    const data: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(raw || {})) {
+      if (ALLOWED_FIELDS.has(k)) {
+        data[k] = v;
+      }
     }
 
-    const data = await req.json();
-    
     // Sanitize image URLs to prevent next/image crash
     if (data.images && Array.isArray(data.images)) {
       data.images = data.images.filter((img: { url?: string }) => img.url && (img.url.startsWith('http') || img.url.startsWith('/')));
@@ -66,8 +91,8 @@ export async function PUT(
 
       const activeVariants = data.variants.filter((v: { isActive?: boolean }) => v.isActive !== false);
       const vList = activeVariants.length > 0 ? activeVariants : data.variants;
-      const minVariant = vList.reduce((min: { price?: number; comparePrice?: number }, curr: { price?: number; comparePrice?: number }) =>
-        (Number(curr.price || 0) < Number(min.price || 0) ? curr : min), vList[0]
+      const minVariant = (vList as Array<{ price?: number; comparePrice?: number }>).reduce((min, curr) =>
+        (Number(curr.price || 0) < Number(min.price || 0) ? curr : min), (vList as Array<{ price?: number; comparePrice?: number }>)[0]
       );
       if (minVariant) {
         if (!data.price || Number(data.price) === 0) data.price = Number(minVariant.price) || 0;
@@ -93,7 +118,7 @@ export async function PUT(
 
     // Identify images being removed
     const existingUrls = existingProduct.images?.map((img: { url?: string }) => img.url) || [];
-    const newUrls = data.images?.map((img: { url?: string }) => img.url) || [];
+    const newUrls = (data.images as Array<{ url?: string }> | undefined)?.map((img) => img.url) || [];
     const urlsToDelete = existingUrls.filter((url: string) => !newUrls.includes(url) && isCloudinaryUrl(url));
 
     // Delete removed images from Cloudinary
@@ -105,7 +130,7 @@ export async function PUT(
       }
     }
 
-    const product = await Product.findByIdAndUpdate(existingProduct._id, data, {
+    const product = await Product.findByIdAndUpdate(existingProduct._id, { $set: data }, {
       new: true,
       runValidators: true,
     });
@@ -143,10 +168,8 @@ export async function DELETE(
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
-    const session = await getServerSession(authOptions);
-    if (!session || !['admin', 'manager'].includes(session.user.role)) {
-      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-    }
+    const auth = await requireActiveStaffSession({ req });
+    if (!auth.ok) return auth.response;
 
     await connectToDatabase();
     const { id } = await params;

@@ -360,7 +360,7 @@ export async function startCustomerLoginService(
   const input = StartCustomerLoginInputSchema.parse(rawInput);
 
   const user = (await User.findOne({ email: input.email })
-    .select('+password name email role phone isVerified')
+    .select('+password name email role phone isVerified isDisabled')
     .lean()) as {
     _id: { toString(): string };
     name?: string;
@@ -368,10 +368,11 @@ export async function startCustomerLoginService(
     password?: string;
     role?: string;
     isVerified?: boolean;
+    isDisabled?: boolean;
   } | null;
 
   if (input.password && input.mode !== 'otp') {
-    if (!user || !user.password) {
+    if (!user || !user.password || user.isDisabled) {
       throw new McpDomainError('UNAUTHORIZED', 'Invalid email or password.', 401);
     }
     const validPassword = await bcrypt.compare(input.password, user.password);
@@ -405,8 +406,8 @@ export async function startCustomerLoginService(
     };
   }
 
-  // Email OTP login mode (generic response style prevents enumeration when account doesn't exist)
-  if (!user) {
+  // Email OTP login mode (generic response style prevents enumeration when account doesn't exist or is disabled)
+  if (!user || user.isDisabled) {
     return {
       authenticated: false,
       status: 'otp_sent_if_registered',
@@ -487,11 +488,11 @@ export async function verifyCustomerLoginService(
   }
 
   const user = (await User.findOne({ email: input.email })
-    .select('name email')
-    .lean()) as { _id: { toString(): string }; name?: string; email: string } | null;
+    .select('name email isDisabled')
+    .lean()) as { _id: { toString(): string }; name?: string; email: string; isDisabled?: boolean } | null;
 
-  if (!user) {
-    throw new McpDomainError('UNAUTHORIZED', 'Account not found.', 401);
+  if (!user || user.isDisabled) {
+    throw new McpDomainError('UNAUTHORIZED', 'Account not found or disabled.', 401);
   }
 
   const issued = await issueMcpAccessToken({

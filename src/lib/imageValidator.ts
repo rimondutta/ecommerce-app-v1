@@ -84,10 +84,16 @@ export function validateImageBuffer(buffer: Buffer, maxSizeBytes = MAX_FILE_SIZE
     buffer.toString('ascii', 0, 4) === 'RIFF' &&
     buffer.toString('ascii', 8, 12) === 'WEBP'
   ) {
+    const dimensions = getWebpDimensions(buffer);
+    if (dimensions && (dimensions.width > MAX_DIMENSION_PX || dimensions.height > MAX_DIMENSION_PX)) {
+      return { valid: false, error: `Image dimensions (${dimensions.width}x${dimensions.height}) exceed maximum allowed ${MAX_DIMENSION_PX}x${MAX_DIMENSION_PX}px.` };
+    }
     return {
       valid: true,
       format: 'webp',
       mimeType: 'image/webp',
+      width: dimensions?.width,
+      height: dimensions?.height,
     };
   }
 
@@ -116,6 +122,32 @@ export function validateImageBuffer(buffer: Buffer, maxSizeBytes = MAX_FILE_SIZE
     valid: false,
     error: 'Unsupported or corrupted file format. Only valid JPEG, PNG, WebP, and AVIF images are permitted.',
   };
+}
+
+function getWebpDimensions(buffer: Buffer): { width: number; height: number } | null {
+  try {
+    if (buffer.length < 30) return null;
+    const chunkHeader = buffer.toString('ascii', 12, 16);
+    if (chunkHeader === 'VP8X') {
+      const width = 1 + (buffer[24] | (buffer[25] << 8) | (buffer[26] << 16));
+      const height = 1 + (buffer[27] | (buffer[28] << 8) | (buffer[29] << 16));
+      return { width, height };
+    }
+    if (chunkHeader === 'VP8L' && (buffer[20] === 0x2f)) {
+      const bits = buffer.readUInt32LE(21);
+      const width = (bits & 0x3fff) + 1;
+      const height = ((bits >> 14) & 0x3fff) + 1;
+      return { width, height };
+    }
+    if (chunkHeader === 'VP8 ' && buffer[23] === 0x9d && buffer[24] === 0x01 && buffer[25] === 0x2a) {
+      const width = buffer.readUInt16LE(26) & 0x3fff;
+      const height = buffer.readUInt16LE(28) & 0x3fff;
+      return { width, height };
+    }
+  } catch {
+    // Ignore parsing errors
+  }
+  return null;
 }
 
 /**

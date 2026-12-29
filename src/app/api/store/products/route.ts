@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import connectToDatabase from '@/lib/db';
+import Category from '@/models/Category';
 import Product from '@/models/Product';
-import type { PipelineStage } from 'mongoose';
 
 // This handles fetching published products for the storefront - REBUILD TRIGGER
 export async function GET(req: Request) {
@@ -36,36 +36,20 @@ export async function GET(req: Request) {
         }
       }
 
-      // ── Main path: filter by category slug and/or search ──
+      // ── Main path: resolve category _id once so query uses { isPublished: 1, category: 1 } index ──
       if (categoryQuery && !searchQuery) {
-        const pipeline: PipelineStage[] = [
-          {
-            $lookup: {
-              from: 'categories',
-              localField: 'category',
-              foreignField: '_id',
-              as: 'category',
-            },
-          },
-          { $unwind: { path: '$category', preserveNullAndEmptyArrays: true } },
-          {
-            $match: {
-              isPublished: true,
-              'category.slug': categoryQuery,
-            },
-          },
-          { $sort: { createdAt: -1 } },
-          { $limit: requestedLimit },
-          {
-            $project: {
-              title: 1, price: 1, compareAtPrice: 1, slug: 1, images: 1, category: 1,
-              badge: 1, colors: 1, sizes: 1, inventory: 1, rating: 1,
-              reviewCount: 1, ageRange: 1, createdAt: 1,
-            },
-          },
-        ];
-
-        return await Product.aggregate(pipeline);
+        const cat = (await Category.findOne({ slug: categoryQuery }).select('_id').lean()) as {
+          _id: unknown;
+        } | null;
+        if (!cat) {
+          return [];
+        }
+        return await Product.find({ isPublished: true, category: cat._id })
+          .populate('category')
+          .select('title price compareAtPrice slug images category badge colors sizes inventory rating reviewCount ageRange createdAt')
+          .sort({ createdAt: -1 })
+          .limit(requestedLimit)
+          .lean();
       }
 
       // ── Search path ──

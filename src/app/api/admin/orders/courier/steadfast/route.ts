@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { getServerSession } from 'next-auth';
 import { z } from 'zod';
 import { authOptions } from '@/lib/auth';
+import { verifyLiveStaffSession } from '@/lib/admin-auth';
 import connectToDatabase from '@/lib/db';
 import Order from '@/models/Order';
 import { bookOrdersInBulk, resolveSteadfastConfig } from '@/lib/steadfast';
@@ -26,6 +27,10 @@ export async function POST(req: Request) {
     const session = await getServerSession(authOptions);
     if (!session || !['admin', 'manager'].includes(session.user.role)) {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    }
+    const staffCheck = await verifyLiveStaffSession(session);
+    if (!staffCheck.ok) {
+      return staffCheck.response;
     }
 
     const rateResult = await checkRateLimit(`steadfast:admin:${session.user.email || session.user.id}`, 'ai');

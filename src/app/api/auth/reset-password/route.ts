@@ -83,6 +83,9 @@ export async function POST(req: Request) {
         resetTokenExpiresAt: { $gt: new Date() },
       },
       {
+        $inc: {
+          mcpTokenVersion: 1,
+        },
         $set: {
           password: hashedPassword,
           resetOtpAttempts: 0,

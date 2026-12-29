@@ -33,12 +33,15 @@ export const MCP_MAX_REQUEST_BODY_BYTES = 1024 * 1024; // 1 MiB
  */
 export const PROTECTED_MCP_TOOLS = new Set<string>([
   'get_my_profile',
+  'update_my_profile',
   'get_my_orders',
   'get_my_order',
   'get_my_cart',
   'add_to_cart',
   'update_cart_item',
   'remove_from_cart',
+  'clear_my_cart',
+  'preview_order',
   'create_order',
   'get_order_status',
   'get_order_details',

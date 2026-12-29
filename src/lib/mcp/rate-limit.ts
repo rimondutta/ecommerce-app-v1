@@ -2,7 +2,7 @@ import { Ratelimit } from '@upstash/ratelimit';
 import { redis, hasRedis } from '@/lib/redis';
 import { McpDomainError } from '@/lib/mcp/errors';
 
-export type McpRateTier = 'public' | 'customer' | 'write' | 'order' | 'admin' | 'oauth';
+export type McpRateTier = 'public' | 'customer' | 'write' | 'order' | 'admin' | 'oauth' | 'otp';
 
 const MCP_TIER_LIMITS: Record<McpRateTier, number> = {
   public: 90,
@@ -11,6 +11,7 @@ const MCP_TIER_LIMITS: Record<McpRateTier, number> = {
   order: 8,
   admin: 40,
   oauth: 20,
+  otp: 6,
 };
 
 const mcpLimiters: Partial<Record<McpRateTier, Ratelimit>> =
@@ -45,6 +46,11 @@ const mcpLimiters: Partial<Record<McpRateTier, Ratelimit>> =
           redis,
           limiter: Ratelimit.slidingWindow(MCP_TIER_LIMITS.oauth, '1 m'),
           prefix: 'ratelimit:mcp:oauth',
+        }),
+        otp: new Ratelimit({
+          redis,
+          limiter: Ratelimit.slidingWindow(MCP_TIER_LIMITS.otp, '1 m'),
+          prefix: 'ratelimit:mcp:otp',
         }),
       }
     : {};

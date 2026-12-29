@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import mongoose from 'mongoose';
 import * as z from 'zod/v4';
-import dbConnect from '@/lib/db';
+import dbConnect, { runMongoTransaction } from '@/lib/db';
 import Product from '@/models/Product';
 import Category from '@/models/Category';
 import Order from '@/models/Order';
@@ -159,20 +159,21 @@ async function runIdempotentAdminOperation<T>(
     }
   }
 
-  await IdempotencyKey.findOneAndUpdate(
-    { scopeKey },
-    {
-      $set: {
-        scopeKey,
-        operation,
-        actorId,
-        requestHash,
-        status: 'in_progress',
-        expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000),
-      },
-    },
-    { upsert: true, new: true }
-  );
+  try {
+    await IdempotencyKey.create({
+      scopeKey,
+      operation,
+      actorId,
+      requestHash,
+      status: 'in_progress',
+      expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000),
+    });
+  } catch (dupErr: unknown) {
+    if ((dupErr as { code?: number })?.code === 11000) {
+      throw new McpDomainError('CONFLICT', 'Identical request is already in progress.', 409);
+    }
+    throw dupErr;
+  }
 
   try {
     const result = await work();
@@ -1074,23 +1075,42 @@ export async function adminUpdateOrderStatusService(
     };
   }
 
-  const updated = (await Order.findByIdAndUpdate(input.orderId, updateOps, {
-    new: true,
-  }).lean()) as {
+  type AdminUpdatedOrderDoc = {
     _id: mongoose.Types.ObjectId;
     invoiceNumber?: string;
     fulfillmentStatus: string;
     paymentStatus: string;
     courier?: { name?: string; trackingId?: string; trackingUrl?: string };
     courierStatus?: string;
-  } | null;
+  };
+
+  const updated = await runMongoTransaction<AdminUpdatedOrderDoc | null>(async (txSession) => {
+    const sessionOpt = txSession ? { session: txSession } : undefined;
+    const nextOrder = (await Order.findOneAndUpdate(
+      {
+        _id: input.orderId,
+        fulfillmentStatus: existing.fulfillmentStatus,
+      },
+      updateOps,
+      { new: true, ...(sessionOpt || {}) }
+    ).lean()) as AdminUpdatedOrderDoc | null;
+
+    if (!nextOrder) {
+      throw new McpDomainError(
+        'CONFLICT',
+        'Order update conflict: fulfillment status changed concurrently.',
+        409
+      );
+    }
+
+    if (existing.fulfillmentStatus !== 'cancelled' && nextOrder.fulfillmentStatus === 'cancelled') {
+      await restoreOrderInventory(String(existing._id), txSession);
+    }
+    return nextOrder;
+  });
 
   if (!updated) {
     throw new McpDomainError('ORDER_NOT_FOUND', 'Order update failed.', 404);
-  }
-
-  if (existing.fulfillmentStatus !== 'cancelled' && updated.fulfillmentStatus === 'cancelled') {
-    await restoreOrderInventory(String(existing._id));
   }
 
   await AuditLog.create({
@@ -1236,27 +1256,43 @@ export async function adminCancelOrderService(
     throw new McpDomainError('CONFLICT', 'Delivered orders cannot be cancelled.', 409);
   }
 
-  const updated = await Order.findOneAndUpdate(
-    { _id: orderId, fulfillmentStatus: { $nin: ['cancelled', 'delivered'] } },
-    {
-      $set: { fulfillmentStatus: 'cancelled', courierStatus: 'cancelled' },
-      $push: {
-        trackingTimeline: {
-          status: 'cancelled',
-          title: 'Order Cancelled by Admin',
-          timestamp: new Date(),
-          description: input.reason,
+  let previousStatus = '';
+
+  await runMongoTransaction(async (txSession) => {
+    const sessionOpt = txSession ? { session: txSession } : undefined;
+    const prev = (await Order.findOneAndUpdate(
+      { _id: orderId, fulfillmentStatus: { $nin: ['cancelled', 'delivered'] } },
+      {
+        $set: { fulfillmentStatus: 'cancelled', courierStatus: 'cancelled' },
+        $push: {
+          trackingTimeline: {
+            status: 'cancelled',
+            title: 'Order Cancelled by Admin',
+            timestamp: new Date(),
+            description: input.reason,
+          },
         },
       },
-    },
-    { new: true }
-  ).lean();
+      { new: false, ...(sessionOpt || {}) }
+    ).lean()) as { fulfillmentStatus?: string } | null;
 
-  if (!updated) {
-    throw new McpDomainError('CONFLICT', 'Order was already cancelled or delivered concurrently.', 409);
-  }
+    if (!prev) {
+      throw new McpDomainError('CONFLICT', 'Order was already cancelled or delivered concurrently.', 409);
+    }
+    previousStatus = prev.fulfillmentStatus || existing.fulfillmentStatus;
 
-  await restoreOrderInventory(String(orderId));
+    try {
+      await restoreOrderInventory(String(orderId), txSession);
+    } catch (restoreErr) {
+      if (!txSession) {
+        await Order.updateOne(
+          { _id: orderId },
+          { $set: { fulfillmentStatus: previousStatus } }
+        ).catch(() => undefined);
+      }
+      throw restoreErr;
+    }
+  });
 
   await AuditLog.create({
     category: 'admin_order',
@@ -1265,7 +1301,7 @@ export async function adminCancelOrderService(
     actorRole: principal.role,
     targetType: 'Order',
     targetId: String(orderId),
-    previousValue: { fulfillmentStatus: existing.fulfillmentStatus },
+    previousValue: { fulfillmentStatus: previousStatus || existing.fulfillmentStatus },
     newValue: { fulfillmentStatus: 'cancelled' },
     reason: input.reason,
     source: 'mcp',
@@ -1275,7 +1311,7 @@ export async function adminCancelOrderService(
     cancelled: true,
     orderId: String(orderId),
     invoiceNumber: existing.invoiceNumber || null,
-    previousStatus: existing.fulfillmentStatus,
+    previousStatus: previousStatus || existing.fulfillmentStatus,
     fulfillmentStatus: 'cancelled',
     inventoryRestored: true,
   };

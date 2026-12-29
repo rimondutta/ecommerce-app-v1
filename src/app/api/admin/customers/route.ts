@@ -1,16 +1,13 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getServerSession } from 'next-auth';
-import { authOptions } from '@/lib/auth';
+import { requireActiveStaffSession } from '@/lib/admin-auth';
 import connectToDatabase from '@/lib/db';
 import User from '@/models/User';
 import '@/models/Order';
 
 export async function GET(req: NextRequest) {
   try {
-    const session = await getServerSession(authOptions);
-    if (!session || !['admin', 'manager'].includes(session.user.role)) {
-      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-    }
+    const auth = await requireActiveStaffSession({ req });
+    if (!auth.ok) return auth.response;
 
     const { searchParams } = new URL(req.url);
     const page = Math.max(1, Number.parseInt(searchParams.get('page') || '1', 10) || 1);
@@ -77,7 +74,7 @@ export async function GET(req: NextRequest) {
     return NextResponse.json(
       {
         customers,
-        currentUserRole: session.user.role,
+        currentUserRole: auth.user.role,
         pagination: {
           page,
           limit,
@@ -95,17 +92,8 @@ export async function GET(req: NextRequest) {
 
 export async function DELETE(req: Request) {
   try {
-    const session = await getServerSession(authOptions);
-    if (!session || !['admin', 'manager'].includes(session.user.role)) {
-      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-    }
-
-    if (session.user.role !== 'admin') {
-      return NextResponse.json(
-        { error: 'Permission denied: Managers are not allowed to remove customers.' },
-        { status: 403 }
-      );
-    }
+    const auth = await requireActiveStaffSession({ req, adminOnly: true });
+    if (!auth.ok) return auth.response;
 
     const { searchParams } = new URL(req.url);
     const id = searchParams.get('id');

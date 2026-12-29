@@ -22,7 +22,14 @@ const srcRoot = path.resolve('src');
 if (typeof module.registerHooks === 'function') {
   module.registerHooks({
     resolve(specifier, context, nextResolve) {
-      if (specifier === 'next/server' || specifier === 'next/cache' || specifier === 'next/headers') {
+      if (specifier === 'next/headers') {
+        const shimPath = path.resolve('tests/mcp/next-headers-shim.cjs');
+        return nextResolve(
+          context.conditions?.includes('require') ? shimPath : pathToFileURL(shimPath).href,
+          context
+        );
+      }
+      if (specifier === 'next/server' || specifier === 'next/cache') {
         return nextResolve(`${specifier}.js`, context);
       }
       if (specifier.startsWith('@/')) {
