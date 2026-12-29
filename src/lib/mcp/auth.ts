@@ -12,7 +12,8 @@ import User from '@/models/User';
 import { McpRevokedToken } from '@/models/McpOAuth';
 import { redis, hasRedis } from '@/lib/redis';
 import {
-  getMcpIssuerUrl,
+  getEquivalentMcpOrigins,
+  getEquivalentMcpResourceUrls,
   getMcpResourceUrl,
   getMcpSigningSecretBytes,
   getProtectedResourceMetadataUrlForRequest,
@@ -91,15 +92,15 @@ async function isTokenRevoked(
  * Builds an RFC 8707 / RFC 9728 compliant OAuthTokenVerifier using JOSE + MongoDB RBAC lookup.
  */
 export function createMcpTokenVerifier(origin: string): OAuthTokenVerifier {
-  const expectedIssuer = getMcpIssuerUrl(origin);
-  const expectedAudience = getMcpResourceUrl(origin).href;
+  const allowedIssuers = getEquivalentMcpOrigins(origin);
+  const allowedAudiences = getEquivalentMcpResourceUrls(origin);
 
   return {
     async verifyAccessToken(token: string): Promise<AuthInfo> {
       try {
         const { payload } = await jwtVerify(token, getMcpSigningSecretBytes(), {
-          issuer: expectedIssuer,
-          audience: expectedAudience,
+          issuer: allowedIssuers.length === 1 ? allowedIssuers[0] : allowedIssuers,
+          audience: allowedAudiences.length === 1 ? allowedAudiences[0] : allowedAudiences,
           algorithms: ['HS256'],
           clockTolerance: 5,
         });
@@ -130,8 +131,8 @@ export function createMcpTokenVerifier(origin: string): OAuthTokenVerifier {
             ? dbCheck.userRole
             : 'customer';
 
-        // Strip admin scope unless verified via live DB role AND admin_session_token minting
-        if (liveRole === 'customer' || authMethod !== 'admin_session_token') {
+        // Strip admin scope unless verified against live MongoDB role (`admin` or `manager`)
+        if (liveRole === 'customer') {
           scopes = scopes.filter((s) => s !== 'mcp:admin');
         }
 

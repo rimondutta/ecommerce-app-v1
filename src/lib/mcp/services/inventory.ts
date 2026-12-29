@@ -4,6 +4,7 @@ import dbConnect from '@/lib/db';
 import Product from '@/models/Product';
 import Category from '@/models/Category';
 import AuditLog from '@/models/AuditLog';
+import IdempotencyKey from '@/models/IdempotencyKey';
 import { invalidateProduct, invalidateProductListings } from '@/lib/cache/invalidation';
 import type { McpPrincipal } from '@/lib/mcp/context';
 import {
@@ -13,6 +14,8 @@ import {
   AdminUpdateStockInputSchema,
   AdminAdjustInventoryInputSchema,
   AdminProductIdInputSchema,
+  AdminOutOfStockInputSchema,
+  AdminBulkUpdateStockInputSchema,
   sanitizeUntrustedCatalogText,
   buildProductUrl,
 } from '@/lib/mcp/schemas';
@@ -496,4 +499,189 @@ export async function adminAdjustInventoryService(
     newStock: updated.inventory,
     totalInventory: updated.inventory,
   };
+}
+
+export async function adminGetOutOfStockProductsService(
+  rawInput: z.infer<typeof AdminOutOfStockInputSchema>
+) {
+  await dbConnect();
+  const input = AdminOutOfStockInputSchema.parse(rawInput);
+
+  const filter: Record<string, unknown> = {
+    $or: [
+      { inventory: { $lte: 0 } },
+      { variants: { $elemMatch: { isActive: { $ne: false }, stock: { $lte: 0 } } } },
+    ],
+  };
+  if (!input.includeUnpublished) {
+    filter.isPublished = true;
+  }
+
+  const skip = (input.page - 1) * input.limit;
+  const [docs, total] = await Promise.all([
+    Product.find(filter)
+      .select('title slug price inventory isPublished variants updatedAt')
+      .sort({ updatedAt: -1 })
+      .skip(skip)
+      .limit(input.limit)
+      .lean(),
+    Product.countDocuments(filter),
+  ]);
+
+  return {
+    items: (docs as unknown as StockProductDoc[]).map((doc) => ({
+      productId: String(doc._id),
+      title: sanitizeUntrustedCatalogText(doc.title, 180),
+      slug: doc.slug,
+      isPublished: doc.isPublished,
+      inventory: Math.max(0, Number(doc.inventory ?? 0)),
+      outOfStockVariants: summarizeVariants(doc.variants, doc.price).filter(
+        (v) => v.isActive && v.stock <= 0
+      ),
+    })),
+    pagination: {
+      page: input.page,
+      limit: input.limit,
+      total,
+      totalPages: Math.ceil(total / input.limit),
+    },
+  };
+}
+
+export async function adminInventoryReportService(threshold = 5) {
+  await dbConnect();
+
+  const [outOfStock, lowStock, totalProducts, publishedProducts] = await Promise.all([
+    Product.find({ inventory: { $lte: 0 } })
+      .select('title slug price inventory isPublished')
+      .limit(25)
+      .lean(),
+    Product.find({ inventory: { $gt: 0, $lte: threshold } })
+      .select('title slug price inventory isPublished')
+      .sort({ inventory: 1 })
+      .limit(25)
+      .lean(),
+    Product.countDocuments({}),
+    Product.countDocuments({ isPublished: true }),
+  ]);
+
+  return {
+    generatedAt: new Date().toISOString(),
+    lowStockThreshold: threshold,
+    summary: {
+      totalProducts,
+      publishedProducts,
+      outOfStockCount: outOfStock.length,
+      lowStockCount: lowStock.length,
+    },
+    outOfStockItems: (outOfStock as unknown as StockProductDoc[]).map((p) => ({
+      productId: String(p._id),
+      title: sanitizeUntrustedCatalogText(p.title, 180),
+      slug: p.slug,
+      inventory: p.inventory,
+      suggestedRestockQty: 20,
+    })),
+    lowStockItems: (lowStock as unknown as StockProductDoc[]).map((p) => ({
+      productId: String(p._id),
+      title: sanitizeUntrustedCatalogText(p.title, 180),
+      slug: p.slug,
+      inventory: p.inventory,
+      suggestedRestockQty: Math.max(10, threshold * 3 - Number(p.inventory ?? 0)),
+    })),
+  };
+}
+
+export async function adminBulkUpdateStockService(
+  principal: McpPrincipal,
+  rawInput: z.infer<typeof AdminBulkUpdateStockInputSchema>
+) {
+  await dbConnect();
+  const input = AdminBulkUpdateStockInputSchema.parse(rawInput);
+
+  if (input.idempotencyKey) {
+    const scopeKey = `admin_bulk_update_stock:${principal.userId}:${input.idempotencyKey}`;
+    const existing = (await IdempotencyKey.findOne({ scopeKey }).lean()) as {
+      status?: string;
+      responseData?: Record<string, unknown>;
+    } | null;
+    if (existing?.status === 'completed' && existing.responseData) {
+      return { ...existing.responseData, idempotentReplay: true };
+    }
+  }
+
+  const results: Array<{
+    productId: string;
+    variantId?: string | null;
+    success: boolean;
+    newStock?: number;
+    error?: string;
+  }> = [];
+
+  for (const item of input.updates) {
+    try {
+      if (item.stock !== undefined) {
+        const res = await adminUpdateStockService(principal, {
+          productId: item.productId,
+          variantId: item.variantId,
+          stock: item.stock,
+          reason: item.reason || 'Bulk stock update via MCP',
+          confirmZeroStock: true,
+        });
+        results.push({
+          productId: item.productId,
+          variantId: item.variantId || null,
+          success: true,
+          newStock: res.stock,
+        });
+      } else if (item.delta !== undefined) {
+        const res = await adminAdjustInventoryService(principal, {
+          productId: item.productId,
+          variantId: item.variantId,
+          delta: item.delta,
+          reason: item.reason || 'Bulk stock delta adjustment via MCP',
+        });
+        results.push({
+          productId: item.productId,
+          variantId: item.variantId || null,
+          success: true,
+          newStock: res.newStock,
+        });
+      }
+    } catch (err) {
+      results.push({
+        productId: item.productId,
+        variantId: item.variantId || null,
+        success: false,
+        error: err instanceof Error ? err.message : 'Stock update failed',
+      });
+    }
+  }
+
+  const payload = {
+    totalRequested: results.length,
+    succeededCount: results.filter((r) => r.success).length,
+    failedCount: results.filter((r) => !r.success).length,
+    results,
+  };
+
+  if (input.idempotencyKey) {
+    const scopeKey = `admin_bulk_update_stock:${principal.userId}:${input.idempotencyKey}`;
+    await IdempotencyKey.findOneAndUpdate(
+      { scopeKey },
+      {
+        $set: {
+          scopeKey,
+          operation: 'admin_bulk_update_stock',
+          actorId: principal.userId,
+          requestHash: 'bulk_stock',
+          status: 'completed',
+          responseData: payload,
+          expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000),
+        },
+      },
+      { upsert: true, new: true }
+    );
+  }
+
+  return { ...payload, idempotentReplay: false };
 }

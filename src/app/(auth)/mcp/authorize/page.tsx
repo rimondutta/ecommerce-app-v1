@@ -3,7 +3,7 @@
 import React, { Suspense, useState } from "react";
 import { useSession, signIn } from "next-auth/react";
 import { useSearchParams } from "next/navigation";
-import { ShieldCheck, Lock, CheckCircle2, AlertTriangle, Loader2 } from "lucide-react";
+import { ShieldCheck, ShieldAlert, Lock, CheckCircle2, AlertTriangle, Loader2 } from "lucide-react";
 
 const SCOPE_LABELS: Record<string, string> = {
   "mcp:read": "Browse ToyHourse catalog, stock availability, and public store policies",
@@ -25,10 +25,18 @@ function McpAuthorizeContent() {
   const resource = searchParams.get("resource") || "";
   const rawScope = searchParams.get("scope") || "mcp:read mcp:cart mcp:orders";
 
+  const userRole = (session?.user as { role?: string } | undefined)?.role;
+  const isStaffUser = userRole === "admin" || userRole === "manager";
+
   const requestedScopes = rawScope
     .split(/\s+/)
     .filter((s) => s !== "mcp:admin" && Object.hasOwn(SCOPE_LABELS, s));
 
+  const effectiveCustomerScopes =
+    requestedScopes.length > 0 ? requestedScopes : ["mcp:read", "mcp:cart", "mcp:orders"];
+
+  const clientRequestedAdmin = rawScope.split(/\s+/).includes("mcp:admin");
+  const [approveAdmin, setApproveAdmin] = useState(Boolean(isStaffUser && clientRequestedAdmin));
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
 
@@ -41,13 +49,14 @@ function McpAuthorizeContent() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           decision,
+          approveAdmin: Boolean(isStaffUser && approveAdmin),
           response_type: responseType,
           client_id: clientId,
           redirect_uri: redirectUri,
           code_challenge: codeChallenge,
           code_challenge_method: codeChallengeMethod,
           state: state || undefined,
-          scope: requestedScopes.join(" "),
+          scope: effectiveCustomerScopes.join(" "),
           resource: resource || undefined,
         }),
       });
@@ -106,14 +115,19 @@ function McpAuthorizeContent() {
           <div className="space-y-5">
             <div className="text-xs text-[#78716C]">
               Signed in as <span className="font-semibold text-[#2A1810]">{session.user.email}</span>
+              {isStaffUser && (
+                <span className="ml-2 inline-block px-2 py-0.5 rounded-full bg-[#5428D8]/10 text-[#5428D8] font-semibold uppercase text-[10px]">
+                  {userRole}
+                </span>
+              )}
             </div>
 
             <div className="space-y-2.5">
               <p className="text-xs font-bold uppercase tracking-wider text-[#78716C]">
-                Requested Permissions
+                Customer &amp; Shopping Permissions
               </p>
               <ul className="space-y-2">
-                {requestedScopes.map((scope) => (
+                {effectiveCustomerScopes.map((scope) => (
                   <li key={scope} className="flex items-start gap-2 text-xs text-[#2A1810]">
                     <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
                     <span>{SCOPE_LABELS[scope]}</span>
@@ -121,6 +135,26 @@ function McpAuthorizeContent() {
                 ))}
               </ul>
             </div>
+
+            {isStaffUser && (
+              <label className="flex items-start gap-2.5 p-3.5 rounded-2xl bg-purple-50 border border-purple-200 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={approveAdmin}
+                  onChange={(e) => setApproveAdmin(e.target.checked)}
+                  className="mt-0.5 accent-[#5428D8]"
+                />
+                <div className="text-xs space-y-1">
+                  <div className="font-bold text-purple-950 flex items-center gap-1.5">
+                    <ShieldAlert className="w-3.5 h-3.5 text-[#5428D8]" />
+                    Grant Store Management Admin Access (mcp:admin)
+                  </div>
+                  <p className="text-purple-800/90">
+                    Allows this AI assistant to manage ToyHourse products, upload images, update stock, fulfill orders, and view sales analytics.
+                  </p>
+                </div>
+              </label>
+            )}
 
             {error && (
               <div className="flex items-center gap-2 text-xs text-red-700 bg-red-50 border border-red-200 rounded-xl p-3">

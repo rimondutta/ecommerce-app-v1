@@ -212,12 +212,25 @@ export const AdminCreateProductInputSchema = z.object({
   slug: SlugStringSchema,
   description: SafeTextSchema(2000).optional().default(''),
   longDescription: SafeTextSchema(8000).optional().default(''),
+  descriptionHeading: SafeTextSchema(200).optional(),
+  keyFeatures: z.array(SafeTextSchema(200)).max(20).optional(),
+  specifications: z
+    .array(
+      z.object({
+        name: SafeTextSchema(80, 1),
+        value: SafeTextSchema(200, 1),
+      })
+    )
+    .max(30)
+    .optional(),
   price: z.number().min(0).max(1_000_000),
   compareAtPrice: z.number().min(0).max(1_000_000).optional(),
   categoryId: ObjectIdStringSchema.optional(),
+  badge: SafeTextSchema(60).optional(),
   inventory: z.number().int().min(0).max(100_000).default(0),
   isPublished: z.boolean().default(true),
   isFreeShipping: z.boolean().default(false),
+  shippingRate: z.number().min(0).max(10_000).nullable().optional(),
   tags: z.array(SafeTextSchema(50)).max(20).optional().default([]),
   ageRange: SafeTextSchema(40).optional(),
   images: z
@@ -230,20 +243,104 @@ export const AdminCreateProductInputSchema = z.object({
     .max(10)
     .optional()
     .default([]),
+  hasVariations: z.boolean().optional().default(false),
+  variants: z
+    .array(
+      z.object({
+        sku: SafeTextSchema(80).optional().default(''),
+        combinationLabel: SafeTextSchema(120).optional(),
+        price: z.number().min(0).max(1_000_000),
+        comparePrice: z.number().min(0).max(1_000_000).nullable().optional(),
+        stock: z.number().int().min(0).max(100_000).default(0),
+        images: z
+          .array(z.string().url().refine((u) => u.startsWith('https://'), 'Variant image must use HTTPS'))
+          .max(6)
+          .optional()
+          .default([]),
+        isActive: z.boolean().optional().default(true),
+      })
+    )
+    .max(50)
+    .optional(),
 });
 
 export const AdminUpdateProductInputSchema = z.object({
   productId: ObjectIdStringSchema,
   title: SafeTextSchema(160, 2).optional(),
+  slug: SlugStringSchema.optional(),
   description: SafeTextSchema(2000).optional(),
   longDescription: SafeTextSchema(8000).optional(),
+  descriptionHeading: SafeTextSchema(200).optional(),
+  keyFeatures: z.array(SafeTextSchema(200)).max(20).optional(),
+  specifications: z
+    .array(
+      z.object({
+        name: SafeTextSchema(80, 1),
+        value: SafeTextSchema(200, 1),
+      })
+    )
+    .max(30)
+    .optional(),
   price: z.number().min(0).max(1_000_000).optional(),
   compareAtPrice: z.number().min(0).max(1_000_000).nullable().optional(),
   categoryId: ObjectIdStringSchema.nullable().optional(),
+  badge: SafeTextSchema(60).nullable().optional(),
   isPublished: z.boolean().optional(),
   isFreeShipping: z.boolean().optional(),
+  shippingRate: z.number().min(0).max(10_000).nullable().optional(),
   tags: z.array(SafeTextSchema(50)).max(20).optional(),
   ageRange: SafeTextSchema(40).optional(),
+});
+
+export const AdminGetProductInputSchema = z
+  .object({
+    productId: ObjectIdStringSchema.optional(),
+    slug: SlugStringSchema.optional(),
+  })
+  .refine((d) => Boolean(d.productId || d.slug), {
+    message: 'Either productId or slug is required.',
+  });
+
+export const AdminListProductsInputSchema = z.object({
+  isPublished: z.boolean().optional(),
+  categoryId: ObjectIdStringSchema.optional(),
+  outOfStockOnly: z.boolean().optional().default(false),
+  sort: z.enum(['newest', 'price-asc', 'price-desc', 'inventory-asc']).default('newest'),
+  ...PaginationInputSchema,
+});
+
+export const AdminSearchProductsInputSchema = z.object({
+  query: SafeTextSchema(120, 1),
+  isPublished: z.boolean().optional(),
+  categoryId: ObjectIdStringSchema.optional(),
+  minPrice: z.number().min(0).max(1_000_000).optional(),
+  maxPrice: z.number().min(0).max(1_000_000).optional(),
+  ...PaginationInputSchema,
+});
+
+export const AdminBulkUpdateProductsInputSchema = z.object({
+  idempotencyKey: SafeTextSchema(128).optional(),
+  updates: z
+    .array(
+      z.object({
+        productId: ObjectIdStringSchema,
+        price: z.number().min(0).max(1_000_000).optional(),
+        compareAtPrice: z.number().min(0).max(1_000_000).nullable().optional(),
+        isPublished: z.boolean().optional(),
+        isFreeShipping: z.boolean().optional(),
+        badge: SafeTextSchema(60).nullable().optional(),
+        tags: z.array(SafeTextSchema(50)).max(20).optional(),
+      })
+    )
+    .min(1)
+    .max(50),
+  confirm: z.boolean().optional().default(false),
+});
+
+export const AdminImportProductsInputSchema = z.object({
+  idempotencyKey: SafeTextSchema(128).optional(),
+  products: z.array(AdminCreateProductInputSchema).min(1).max(25),
+  updateIfSlugExists: z.boolean().optional().default(false),
 });
 
 export const AdminProductIdInputSchema = z.object({
@@ -256,12 +353,96 @@ export const AdminDeleteProductInputSchema = z.object({
   reason: SafeTextSchema(200).optional().default('Deleted via Admin MCP'),
 });
 
+// ── Product Image Management Schemas ──
+export const AdminCreateImageUploadInputSchema = z.object({
+  filename: SafeTextSchema(120, 1).default('product-image.webp'),
+  folder: z.enum(['products', 'categories', 'banners']).default('products'),
+  productId: ObjectIdStringSchema.optional(),
+});
+
+export const AdminUploadProductImageInputSchema = z
+  .object({
+    productId: ObjectIdStringSchema.optional(),
+    imageUrl: z
+      .string()
+      .url()
+      .max(1000)
+      .optional()
+      .describe('Public HTTPS image URL to validate via magic bytes and import to Cloudinary'),
+    imageBase64: z
+      .string()
+      .max(7_000_000)
+      .optional()
+      .describe('Optional base64-encoded JPEG/PNG/WebP/AVIF binary image (max 5 MB decoded)'),
+    filename: SafeTextSchema(120).optional().default('upload.jpg'),
+    alt: SafeTextSchema(120).optional(),
+    attachPosition: z.enum(['append', 'prepend']).optional().default('append'),
+  })
+  .refine((d) => Boolean(d.imageUrl || d.imageBase64), {
+    message: 'Either imageUrl or imageBase64 is required.',
+  });
+
+export const AdminAttachProductImagesInputSchema = z.object({
+  productId: ObjectIdStringSchema,
+  images: z
+    .array(
+      z.object({
+        url: z.string().url().max(1000),
+        alt: SafeTextSchema(120).optional(),
+      })
+    )
+    .min(1)
+    .max(10),
+  replaceAll: z.boolean().optional().default(false),
+  confirmReplaceAll: z.boolean().optional().default(false),
+});
+
+export const AdminReplaceProductImageInputSchema = z
+  .object({
+    productId: ObjectIdStringSchema,
+    oldUrl: z.string().url().max(1000).optional(),
+    index: z.number().int().min(0).max(20).optional(),
+    newUrl: z.string().url().max(1000),
+    newAlt: SafeTextSchema(120).optional(),
+    deleteOldFromStorage: z.boolean().optional().default(false),
+  })
+  .refine((d) => Boolean(d.oldUrl !== undefined || d.index !== undefined), {
+    message: 'Either oldUrl or index is required to identify which image to replace.',
+  });
+
+export const AdminRemoveProductImageInputSchema = z
+  .object({
+    productId: ObjectIdStringSchema,
+    url: z.string().url().max(1000).optional(),
+    index: z.number().int().min(0).max(20).optional(),
+    deleteFromStorage: z.boolean().optional().default(false),
+    confirm: z.boolean().optional().default(false),
+  })
+  .refine((d) => Boolean(d.url !== undefined || d.index !== undefined), {
+    message: 'Either url or index is required to remove an image.',
+  });
+
+// ── Admin Orders Lifecycle Schemas ──
 export const AdminListOrdersInputSchema = z.object({
   fulfillmentStatus: z
     .enum(['unfulfilled', 'processing', 'shipped', 'delivered', 'cancelled'])
     .optional(),
   paymentStatus: z.enum(['pending', 'paid', 'failed']).optional(),
   courierStatus: SafeTextSchema(40).optional(),
+  ...PaginationInputSchema,
+});
+
+export const AdminSearchOrdersInputSchema = z.object({
+  query: SafeTextSchema(120, 1).describe('Search by orderId, invoiceNumber, shortId, phone, email, or customer name'),
+  fulfillmentStatus: z
+    .enum(['unfulfilled', 'processing', 'shipped', 'delivered', 'cancelled'])
+    .optional(),
+  paymentStatus: z.enum(['pending', 'paid', 'failed']).optional(),
+  ...PaginationInputSchema,
+});
+
+export const AdminGetPendingOrdersInputSchema = z.object({
+  includeProcessing: z.boolean().optional().default(true),
   ...PaginationInputSchema,
 });
 
@@ -274,12 +455,87 @@ export const AdminUpdateOrderStatusInputSchema = z.object({
   courierName: SafeTextSchema(60).optional(),
   trackingId: SafeTextSchema(80).optional(),
   courierStatus: SafeTextSchema(40).optional(),
+  estimatedDeliveryDate: SafeTextSchema(40).optional(),
   timelineNote: SafeTextSchema(250).optional(),
   confirmDestructive: z.boolean().optional().default(false),
 });
 
+export const AdminOrderTransitionInputSchema = z.object({
+  orderId: ObjectIdStringSchema,
+  note: SafeTextSchema(250).optional(),
+});
+
+export const AdminShipOrderInputSchema = z.object({
+  orderId: ObjectIdStringSchema,
+  courierName: SafeTextSchema(60).optional().default('Steadfast'),
+  trackingId: SafeTextSchema(80).optional(),
+  trackingUrl: z.string().url().max(500).optional(),
+  estimatedDeliveryDate: SafeTextSchema(40).optional(),
+  note: SafeTextSchema(250).optional(),
+});
+
+export const AdminDeliverOrderInputSchema = z.object({
+  orderId: ObjectIdStringSchema,
+  markCodPaid: z.boolean().optional().default(false),
+  note: SafeTextSchema(250).optional(),
+});
+
+// ── Admin Inventory Bulk & Reporting Schemas ──
+export const AdminOutOfStockInputSchema = z.object({
+  includeUnpublished: z.boolean().optional().default(true),
+  ...PaginationInputSchema,
+});
+
+export const AdminBulkUpdateStockInputSchema = z.object({
+  idempotencyKey: SafeTextSchema(128).optional(),
+  updates: z
+    .array(
+      z
+        .object({
+          productId: ObjectIdStringSchema,
+          variantId: ObjectIdStringSchema.optional(),
+          stock: z.number().int().min(0).max(100_000).optional(),
+          delta: z.number().int().min(-10_000).max(10_000).optional(),
+          reason: SafeTextSchema(200).optional(),
+        })
+        .refine((item) => item.stock !== undefined || (item.delta !== undefined && item.delta !== 0), {
+          message: 'Each item requires either exact stock or non-zero delta.',
+        })
+    )
+    .min(1)
+    .max(50),
+});
+
+// ── Admin Customer Schemas ──
+export const AdminListCustomersInputSchema = z.object({
+  ...PaginationInputSchema,
+});
+
+export const AdminSearchCustomersInputSchema = z.object({
+  query: SafeTextSchema(100, 1).describe('Search by customer name or email'),
+  ...PaginationInputSchema,
+});
+
+export const AdminCustomerIdInputSchema = z.object({
+  customerId: ObjectIdStringSchema,
+});
+
+export const AdminCustomerOrdersInputSchema = z.object({
+  customerId: ObjectIdStringSchema,
+  ...PaginationInputSchema,
+});
+
+// ── Admin Analytics Schemas ──
 export const AdminAnalyticsRangeInputSchema = z.object({
   days: z.number().int().min(1).max(365).default(30),
+});
+
+export const AdminDailySalesInputSchema = z.object({
+  days: z.number().int().min(1).max(90).default(14),
+});
+
+export const AdminMonthlySalesInputSchema = z.object({
+  months: z.number().int().min(1).max(24).default(12),
 });
 
 export const AdminTopProductsInputSchema = z.object({

@@ -47,7 +47,22 @@ test('MCP Gateway Protocol, Discovery Metadata, Rate Limiting, Injection & Error
     const asmBody = await asmRes.json();
     assert.equal(asmBody.token_endpoint, 'https://toyhourse.shop/api/mcp/oauth/token');
     assert.deepEqual(asmBody.code_challenge_methods_supported, ['S256']);
-    assert.equal(asmBody.scopes_supported.includes('mcp:admin'), false);
+    assert.equal(asmBody.client_id_metadata_document_supported, true);
+    assert.equal(asmBody.authorization_response_iss_parameter_supported, true);
+    assert.ok(asmBody.token_endpoint_auth_methods_supported.includes('private_key_jwt'));
+    assert.ok(asmBody.token_endpoint_auth_methods_supported.includes('client_secret_basic'));
+    assert.equal(asmBody.scopes_supported.includes('mcp:admin'), true);
+
+    // Host consistency: www.toyhourse.shop returns matching www resource & issuer
+    const wwwPrmRes = await prmModule.GET(
+      new Request('https://www.toyhourse.shop/.well-known/oauth-protected-resource/api/mcp', {
+        headers: { host: 'www.toyhourse.shop', 'x-forwarded-proto': 'https' },
+      })
+    );
+    assert.equal(wwwPrmRes.status, 200);
+    const wwwPrmBody = await wwwPrmRes.json();
+    assert.equal(wwwPrmBody.resource, 'https://www.toyhourse.shop/api/mcp');
+    assert.deepEqual(wwwPrmBody.authorization_servers, ['https://www.toyhourse.shop']);
   });
 
   await t.test('rejects oversized payloads (> 1 MiB) with HTTP 413', async () => {

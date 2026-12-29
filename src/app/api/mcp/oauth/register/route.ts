@@ -6,18 +6,36 @@ import { getClientIp } from '@/lib/ratelimit';
 
 export const dynamic = 'force-dynamic';
 
-const RegisterClientSchema = z.object({
-  client_name: z.string().trim().min(1).max(100).optional(),
-  redirect_uris: z.array(z.string().url()).min(1).max(10),
-  token_endpoint_auth_method: z.enum(['none', 'client_secret_post']).optional(),
-  scope: z.string().max(250).optional(),
-  client_uri: z.string().url().optional(),
-});
+const OptionalUrlOrEmptySchema = z.preprocess(
+  (v) => (typeof v === 'string' && v.trim() === '' ? undefined : v),
+  z.string().url().optional()
+);
+
+const RegisterClientSchema = z
+  .object({
+    client_name: z.string().trim().min(1).max(100).optional(),
+    redirect_uris: z.array(z.string().url()).min(1).max(20),
+    token_endpoint_auth_method: z
+      .enum(['none', 'client_secret_post', 'client_secret_basic', 'private_key_jwt'])
+      .optional(),
+    scope: z.string().max(500).optional(),
+    client_uri: OptionalUrlOrEmptySchema,
+    logo_uri: OptionalUrlOrEmptySchema,
+    jwks_uri: OptionalUrlOrEmptySchema,
+    jwks: z
+      .object({
+        keys: z.array(z.record(z.string(), z.unknown())).max(20),
+      })
+      .optional(),
+    grant_types: z.array(z.string().max(50)).max(10).optional(),
+    response_types: z.array(z.string().max(50)).max(10).optional(),
+  })
+  .passthrough();
 
 const CORS_HEADERS = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Methods': 'POST, OPTIONS',
-  'Access-Control-Allow-Headers': 'Content-Type, Authorization',
+  'Access-Control-Allow-Headers': 'Content-Type, Authorization, MCP-Protocol-Version',
 };
 
 export async function POST(req: Request) {

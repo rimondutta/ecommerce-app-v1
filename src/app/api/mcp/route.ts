@@ -10,7 +10,7 @@ import { getProtectedResourceMetadataUrlForRequest } from '@/lib/mcp/oauth';
 import { checkMcpRateLimit } from '@/lib/mcp/rate-limit';
 import {
   MCP_MAX_REQUEST_BODY_BYTES,
-  PROTECTED_MCP_TOOLS,
+  isProtectedMcpTool,
   toyHourseMcpHandler,
 } from '@/lib/mcp/server';
 import { getClientIp } from '@/lib/ratelimit';
@@ -175,7 +175,7 @@ async function handleMcpRequest(request: Request): Promise<Response> {
     // If an unauthenticated HTTP client calls a protected tool, return OAuth 2.1 Bearer challenge
     if (!authInfo) {
       const calledTool = extractCalledToolName(parsedBody);
-      if (calledTool && PROTECTED_MCP_TOOLS.has(calledTool)) {
+      if (calledTool && isProtectedMcpTool(calledTool)) {
         const challenge = bearerAuthChallengeResponse(
           new OAuthError(
             OAuthErrorCode.InvalidToken,

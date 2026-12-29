@@ -13,9 +13,11 @@ const McpOAuthClientSchema = new mongoose.Schema(
     responseTypes: { type: [String], default: ['code'] },
     tokenEndpointAuthMethod: {
       type: String,
-      enum: ['none', 'client_secret_post'],
+      enum: ['none', 'client_secret_post', 'client_secret_basic', 'private_key_jwt'],
       default: 'none',
     },
+    jwksUri: { type: String, default: undefined },
+    jwks: { type: mongoose.Schema.Types.Mixed, default: undefined },
     scopes: { type: [String], default: ['mcp:read', 'mcp:cart', 'mcp:orders'] },
     clientUri: { type: String, default: undefined },
     createdByUserId: { type: String, default: null },
