@@ -8,33 +8,40 @@ import { DEFAULT_MENU_ITEMS } from "@/lib/defaultMenu";
 
 async function getNavData() {
   try {
-    const [categories, menuItems] = await Promise.all([
-      withCache("api:categories:list", 300, async () => {
+    const [initialCategories, initialMenuItems] = await Promise.all([
+      withCache("api:categories:serialized:v1", 300, async () => {
         await connectToDatabase();
-        return await Category.find({ isActive: true })
+        const docs = await Category.find({ isActive: true })
           .select("name slug description image")
           .sort({ name: 1 })
           .limit(100)
           .lean();
+        return JSON.parse(JSON.stringify(docs || []));
       }),
-      withCache("api:menu:list", 120, async () => {
+      withCache("api:menu:serialized:v1", 120, async () => {
         await connectToDatabase();
-        let dbItems = await MenuItem.find({ isActive: true }).sort({ order: 1 }).lean();
+        const selectFields = "_id label url icon badge openInNewTab isActive order children";
+        let dbItems = await MenuItem.find({ isActive: true })
+          .select(selectFields)
+          .sort({ order: 1 })
+          .limit(50)
+          .lean();
         if (!dbItems || dbItems.length === 0) {
           const count = await MenuItem.countDocuments();
           if (count === 0) {
             await MenuItem.insertMany(DEFAULT_MENU_ITEMS);
-            dbItems = await MenuItem.find({ isActive: true }).sort({ order: 1 }).lean();
+            dbItems = await MenuItem.find({ isActive: true })
+              .select(selectFields)
+              .sort({ order: 1 })
+              .limit(50)
+              .lean();
           }
         }
-        return dbItems;
+        return JSON.parse(JSON.stringify(dbItems || []));
       }),
     ]);
 
-    return {
-      initialCategories: JSON.parse(JSON.stringify(categories || [])),
-      initialMenuItems: JSON.parse(JSON.stringify(menuItems || [])),
-    };
+    return { initialCategories, initialMenuItems };
   } catch {
     return { initialCategories: undefined, initialMenuItems: undefined };
   }

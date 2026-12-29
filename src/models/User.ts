@@ -45,11 +45,20 @@ const UserSchema = new mongoose.Schema(
       type: [String],
       default: [],
     },
-    // ── Password Reset OTP fields ──────────────────────────
+    // ── Password Reset OTP & Single-Use Nonce fields ────────
     resetOtpHash: { type: String, select: false },
     resetOtpExpiresAt: { type: Date, select: false },
     resetOtpAttempts: { type: Number, default: 0, select: false },
     resetOtpRequestedAt: { type: Date, select: false },
+    resetTokenNonceHash: { type: String, select: false },
+    resetTokenExpiresAt: { type: Date, select: false },
+    // ──────────────────────────────────────────────────────
+    // ── Admin Invitation Setup Token fields ────────────────
+    inviteTokenHash: { type: String, select: false },
+    inviteTokenExpiresAt: { type: Date, select: false },
+    // ──────────────────────────────────────────────────────
+    // ── MCP Token Revocation Watermark ─────────────────────
+    mcpTokensInvalidBefore: { type: Date, default: null, select: false },
     // ──────────────────────────────────────────────────────
     addresses: {
       type: [AddressSchema],

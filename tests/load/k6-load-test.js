@@ -67,9 +67,8 @@ export default function () {
 
   // ── 3. Checkout & Pricing Calculation ──
   group('Checkout & Security Verification', () => {
-    // Calculate pricing / create payment intent test
-    const intentPayload = JSON.stringify({
-      cartItems: [
+    const orderPayload = JSON.stringify({
+      items: [
         {
           productId: '507f1f77bcf86cd799439011', // Dummy ObjectID
           quantity: 1,
@@ -78,13 +77,13 @@ export default function () {
       shippingZone: 'inside_dhaka',
     });
 
-    const intentRes = http.post(`${BASE_URL}/api/payment/create-intent`, intentPayload, {
+    const orderRes = http.post(`${BASE_URL}/api/store/orders`, orderPayload, {
       headers: JSON_HEADERS,
     });
 
-    // We expect either 400 (invalid product ID/out of stock in test) or 200, never 500
-    check(intentRes, {
-      'create-intent handles input safely (non-500)': (r) => r.status < 500,
+    // We expect either 400 (invalid product ID/missing details in test) or 200/201, never 500
+    check(orderRes, {
+      'store order handles input safely (non-500)': (r) => r.status < 500,
     });
 
     sleep(1);

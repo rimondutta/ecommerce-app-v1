@@ -4,6 +4,7 @@ import connectToDatabase from '@/lib/db';
 import User from '@/models/User';
 import { getCorsHeaders, handleCorsPreflight } from '@/lib/cors';
 import { resolveUserSession } from '@/lib/resolve-user-session';
+import { validateApprovedProfileImageUrl } from '@/lib/imageUrlValidator';
 
 // ─────────────────────────────────────────────────────────────
 // GET   /api/users/profile — fetch current customer profile & saved addresses
@@ -78,7 +79,14 @@ export async function PUT(req: NextRequest) {
     }
 
     if (typeof body.image === 'string' && body.image.trim()) {
-      updates.image = body.image.trim();
+      const imageValidation = validateApprovedProfileImageUrl(body.image);
+      if (!imageValidation.valid || !imageValidation.url) {
+        return NextResponse.json(
+          { success: false, error: imageValidation.error || 'Invalid profile image URL' },
+          { status: 400, headers: cors }
+        );
+      }
+      updates.image = imageValidation.url;
     }
 
     if (Object.keys(updates).length === 0) {

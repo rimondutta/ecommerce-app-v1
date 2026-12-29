@@ -16,13 +16,6 @@ interface ReviewItem {
   date: string | Date;
 }
 
-interface ProductWithReviews {
-  _id: { toString(): string };
-  title: string;
-  images?: Array<{ url?: string }>;
-  reviews: ReviewItem[];
-}
-
 interface FlattenedReview {
   _id: string;
   productId: {
@@ -37,46 +30,96 @@ interface FlattenedReview {
   createdAt: string | Date;
 }
 
-export async function GET() {
+export async function GET(req: Request) {
   try {
     const session = await getServerSession(authOptions);
     if (!session || !['admin', 'manager'].includes(session.user.role)) {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     }
 
-    await connectToDatabase();
-    
-    // Fetch all products that have reviews
-    const products = await Product.find({ 'reviews.0': { $exists: true } })
-      .select('title images reviews')
-      .lean() as unknown as ProductWithReviews[];
+    const { searchParams } = new URL(req.url);
+    const page = Math.max(1, Number.parseInt(searchParams.get('page') || '1', 10) || 1);
+    const limit = Math.min(100, Math.max(1, Number.parseInt(searchParams.get('limit') || '50', 10) || 50));
+    const skip = (page - 1) * limit;
+    const statusFilter = searchParams.get('status');
 
-    // Flatten reviews and add product context
-    const allReviews: FlattenedReview[] = [];
-    products.forEach((product: ProductWithReviews) => {
-      product.reviews.forEach((review: ReviewItem) => {
-        allReviews.push({
-          _id: review._id?.toString() || review.id || new mongoose.Types.ObjectId().toString(),
-          productId: {
-            _id: product._id,
-            title: product.title,
-            images: product.images
+    await connectToDatabase();
+
+    const reviewMatch: Record<string, unknown> = {};
+    if (statusFilter === 'pending') {
+      reviewMatch['reviews.status'] = 'pending';
+    } else if (statusFilter === 'published') {
+      reviewMatch.$or = [
+        { 'reviews.status': 'published' },
+        { 'reviews.status': { $exists: false } },
+      ];
+    }
+
+    const pipeline: mongoose.PipelineStage[] = [
+      { $match: { 'reviews.0': { $exists: true } } },
+      {
+        $project: {
+          title: 1,
+          images: { $slice: ['$images', 1] },
+          reviews: 1,
+        },
+      },
+      { $unwind: '$reviews' },
+    ];
+
+    if (Object.keys(reviewMatch).length > 0) {
+      pipeline.push({ $match: reviewMatch });
+    }
+
+    pipeline.push({
+      $facet: {
+        data: [
+          { $sort: { 'reviews.date': -1 } },
+          { $skip: skip },
+          { $limit: limit },
+          {
+            $project: {
+              _id: { $toString: '$reviews._id' },
+              productId: {
+                _id: '$_id',
+                title: '$title',
+                images: '$images',
+              },
+              userName: '$reviews.name',
+              rating: '$reviews.rating',
+              comment: '$reviews.text',
+              status: { $ifNull: ['$reviews.status', 'published'] },
+              createdAt: '$reviews.date',
+            },
           },
-          userName: review.name,
-          rating: review.rating,
-          comment: review.text,
-          status: review.status || 'published', // legacy reviews are considered published
-          createdAt: review.date
-        });
-      });
+        ],
+        meta: [{ $count: 'total' }],
+      },
     });
 
-    // Sort by newest first
-    allReviews.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+    const [agg] = (await Product.aggregate(pipeline)) as Array<{
+      data: FlattenedReview[];
+      meta: Array<{ total: number }>;
+    }>;
 
-    return NextResponse.json({ reviews: allReviews });
+    const reviews = agg?.data ?? [];
+    const total = agg?.meta?.[0]?.total ?? 0;
+
+    return NextResponse.json(
+      {
+        reviews,
+        pagination: {
+          page,
+          limit,
+          total,
+          totalPages: Math.max(1, Math.ceil(total / limit)),
+        },
+      },
+      { headers: { 'Cache-Control': 'private, no-store' } }
+    );
   } catch (error: unknown) {
-    return NextResponse.json({ error: error instanceof Error ? (error as Error).message : String(error) }, { status: 500 });
+    console.error('[admin/reviews GET]', error);
+    return NextResponse.json({ error: 'Failed to load reviews' }, { status: 500 });
   }
 }
 

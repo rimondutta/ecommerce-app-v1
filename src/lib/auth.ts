@@ -1,4 +1,4 @@
-import { NextAuthOptions } from 'next-auth';
+import type { NextAuthOptions } from 'next-auth';
 import CredentialsProvider from 'next-auth/providers/credentials';
 import GoogleProvider from 'next-auth/providers/google';
 import bcrypt from 'bcryptjs';
@@ -7,13 +7,21 @@ import connectToDatabase from './db';
 import User from '@/models/User';
 import { cleanEnv } from '@/lib/env';
 
+function unwrapProvider<T>(mod: T): T {
+  const rec = mod as unknown as { default?: T };
+  return typeof mod === 'function' ? mod : (rec?.default ?? mod);
+}
+
+const googleProviderFactory = unwrapProvider(GoogleProvider);
+const credentialsProviderFactory = unwrapProvider(CredentialsProvider);
+
 export const authOptions: NextAuthOptions = {
   providers: [
-    GoogleProvider({
+    googleProviderFactory({
       clientId: cleanEnv(process.env.GOOGLE_CLIENT_ID),
       clientSecret: cleanEnv(process.env.GOOGLE_CLIENT_SECRET),
     }),
-    CredentialsProvider({
+    credentialsProviderFactory({
       name: 'Credentials',
       credentials: {
         email: { label: 'Email', type: 'text' },

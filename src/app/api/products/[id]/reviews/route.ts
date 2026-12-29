@@ -3,25 +3,21 @@ import connectToDatabase from '@/lib/db';
 import Product from '@/models/Product';
 import { revalidatePath } from 'next/cache';
 import { checkRateLimit, createRateLimitResponse, getClientIp } from '@/lib/ratelimit';
+import { getCorsHeaders, handleCorsPreflight } from '@/lib/cors';
 
-const CORS_HEADERS = {
-  'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Methods': 'POST, OPTIONS',
-  'Access-Control-Allow-Headers': 'Content-Type, Authorization',
-};
-
-export async function OPTIONS() {
-  return new NextResponse(null, { status: 200, headers: CORS_HEADERS });
+export async function OPTIONS(req: Request) {
+  return handleCorsPreflight(req, 'POST, OPTIONS');
 }
 
 export async function POST(
   req: Request,
   { params }: { params: Promise<{ id: string }> }
 ) {
+  const cors = getCorsHeaders(req, 'POST, OPTIONS');
   try {
     const rateResult = await checkRateLimit(`route:review:${getClientIp(req)}`, 'sensitive');
     if (!rateResult.success) {
-      return createRateLimitResponse(rateResult, CORS_HEADERS);
+      return createRateLimitResponse(rateResult, cors);
     }
 
     const { id } = await params;
@@ -31,17 +27,17 @@ export async function POST(
     // Basic validation
     const numRating = Number(rating);
     if (!numRating || numRating < 1 || numRating > 5) {
-      return NextResponse.json({ error: 'Valid rating between 1 and 5 is required' }, { status: 400 });
+      return NextResponse.json({ error: 'Valid rating between 1 and 5 is required' }, { status: 400, headers: cors });
     }
     if (!title || !text || !name) {
-      return NextResponse.json({ error: 'Title, review text, and name are required' }, { status: 400 });
+      return NextResponse.json({ error: 'Title, review text, and name are required' }, { status: 400, headers: cors });
     }
 
     await connectToDatabase();
 
     const product = await Product.findById(id);
     if (!product) {
-      return NextResponse.json({ error: 'Product not found' }, { status: 404 });
+      return NextResponse.json({ error: 'Product not found' }, { status: 404, headers: cors });
     }
 
     // Add the new review with 'pending' status awaiting admin moderation
@@ -75,12 +71,15 @@ export async function POST(
       revalidatePath(`/products/${product.slug}`);
     }
 
-    return NextResponse.json({
-      success: true,
-      message: 'Review submitted successfully and is pending approval.',
-    });
+    return NextResponse.json(
+      {
+        success: true,
+        message: 'Review submitted successfully and is pending approval.',
+      },
+      { headers: cors }
+    );
   } catch (error: unknown) {
     console.error('Error submitting review:', error);
-    return NextResponse.json({ error: 'Failed to submit review' }, { status: 500 });
+    return NextResponse.json({ error: 'Failed to submit review' }, { status: 500, headers: cors });
   }
 }

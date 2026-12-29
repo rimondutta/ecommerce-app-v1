@@ -4,18 +4,18 @@ import React, { useState, useEffect, Suspense } from "react";
 import { useSearchParams } from "next/navigation";
 import Image from "next/image";
 import {
-  FaSearch,
-  FaBox,
-  FaTruck,
-  FaCheckCircle,
-  FaShippingFast,
-  FaExternalLinkAlt,
-  FaCopy,
-  FaPhoneAlt,
-  FaMapMarkerAlt,
-  FaCalendarAlt,
-  FaClock,
-} from "react-icons/fa";
+  Search,
+  Box,
+  Truck,
+  CheckCircle,
+  Zap,
+  ExternalLink,
+  Copy,
+  Phone,
+  MapPin,
+  Calendar,
+  Clock,
+} from "lucide-react";
 
 interface TrackingStep {
   key: string;
@@ -158,7 +158,7 @@ function TrackOrderContent() {
       {/* Page Header */}
       <div className="text-center max-w-2xl mx-auto mb-12 space-y-3">
         <div className="inline-flex items-center gap-2 bg-violet-100 border border-violet-300 px-4 py-1.5 rounded-full">
-          <FaShippingFast className="w-4 h-4 text-violet-700" />
+          <Zap className="w-4 h-4 text-violet-700" />
           <span className="font-mono text-xs font-bold uppercase tracking-wider text-violet-800">
             Live Package Tracking
           </span>
@@ -187,7 +187,7 @@ function TrackOrderContent() {
                 required
                 className="w-full bg-slate-50 border border-slate-300 focus:border-violet-600 focus:bg-white text-slate-900 px-5 py-4 pl-12 rounded-2xl font-mono text-sm font-semibold transition-all outline-none"
               />
-              <FaBox className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-400 w-5 h-5" />
+              <Box className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-400 w-5 h-5" />
             </div>
           </div>
 
@@ -203,7 +203,7 @@ function TrackOrderContent() {
                 placeholder="e.g. 01712345678"
                 className="w-full bg-slate-50 border border-slate-300 focus:border-violet-600 focus:bg-white text-slate-900 px-5 py-4 pl-12 rounded-2xl font-mono text-sm font-semibold transition-all outline-none"
               />
-              <FaPhoneAlt className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-400 w-4 h-4" />
+              <Phone className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-400 w-4 h-4" />
             </div>
           </div>
 
@@ -216,7 +216,7 @@ function TrackOrderContent() {
               <span className="animate-spin w-5 h-5 border-2 border-white border-t-transparent rounded-full" />
             ) : (
               <>
-                <FaSearch className="w-4 h-4" />
+                <Search className="w-4 h-4" />
                 Track Package
               </>
             )}
@@ -249,7 +249,7 @@ function TrackOrderContent() {
               </p>
               {orderData.shippingAddress?.addressLine1 && (
                 <p className="text-xs text-slate-500 flex items-center gap-1.5">
-                  <FaMapMarkerAlt className="text-violet-600 w-3.5 h-3.5 shrink-0" />
+                  <MapPin className="text-violet-600 w-3.5 h-3.5 shrink-0" />
                   {orderData.shippingAddress.addressLine1}, {orderData.shippingAddress.city || 'Dhaka'}
                 </p>
               )}
@@ -276,7 +276,7 @@ function TrackOrderContent() {
                       className="text-slate-400 hover:text-slate-700 p-1 transition-colors"
                       title="Copy Tracking ID"
                     >
-                      <FaCopy className="w-3.5 h-3.5" />
+                      <Copy className="w-3.5 h-3.5" />
                     </button>
                     {copied && <span className="text-[10px] text-emerald-600 font-bold">Copied!</span>}
                   </div>
@@ -291,7 +291,7 @@ function TrackOrderContent() {
                   className="w-full bg-slate-900 hover:bg-slate-800 text-white font-mono text-xs font-bold uppercase py-2.5 px-4 rounded-xl flex items-center justify-center gap-2 transition-colors"
                 >
                   Track on {orderData.courier.name}
-                  <FaExternalLinkAlt className="w-3 h-3 text-white/70" />
+                  <ExternalLink className="w-3 h-3 text-white/70" />
                 </a>
               )}
             </div>
@@ -327,13 +327,13 @@ function TrackOrderContent() {
                     }`}
                   >
                     {step.completed ? (
-                      <FaCheckCircle className="w-5 h-5" />
+                      <CheckCircle className="w-5 h-5" />
                     ) : idx === 1 ? (
-                      <FaBox className="w-4 h-4" />
+                      <Box className="w-4 h-4" />
                     ) : idx === 2 ? (
-                      <FaTruck className="w-4 h-4" />
+                      <Truck className="w-4 h-4" />
                     ) : idx === 3 ? (
-                      <FaShippingFast className="w-4 h-4" />
+                      <Zap className="w-4 h-4" />
                     ) : (
                       idx + 1
                     )}
@@ -358,7 +358,7 @@ function TrackOrderContent() {
             {/* Timeline */}
             <div className="lg:col-span-2 bg-white border border-slate-200 shadow-xl rounded-3xl p-6 sm:p-8 space-y-6">
               <h3 className="font-display font-bold text-lg uppercase text-slate-900 border-b border-slate-100 pb-4 flex items-center gap-2">
-                <FaClock className="text-violet-600 w-4 h-4" />
+                <Clock className="text-violet-600 w-4 h-4" />
                 Live Checkpoint History
               </h3>
 
@@ -371,7 +371,7 @@ function TrackOrderContent() {
                         <div className="flex items-center justify-between gap-2">
                           <h4 className="font-bold text-sm text-slate-900">{item.title}</h4>
                           <span className="font-mono text-[11px] text-slate-400 font-semibold flex items-center gap-1">
-                            <FaCalendarAlt className="w-3 h-3 text-slate-400" />
+                            <Calendar className="w-3 h-3 text-slate-400" />
                             {new Date(item.timestamp).toLocaleString("en-US", {
                               month: "short",
                               day: "numeric",

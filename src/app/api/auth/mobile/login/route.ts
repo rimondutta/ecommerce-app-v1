@@ -2,10 +2,9 @@ import { NextResponse } from "next/server";
 import connectToDatabase from "@/lib/db";
 import User from "@/models/User";
 import bcrypt from "bcryptjs";
-import jwt from "jsonwebtoken";
-import { getJwtSecret } from "@/lib/jwt-secret";
 import { getCorsHeaders, handleCorsPreflight } from "@/lib/cors";
 import { checkRateLimit, createRateLimitResponse, getClientIp } from "@/lib/ratelimit";
+import { signMobileAccessToken } from "@/lib/mobile-auth";
 
 export async function POST(req: Request) {
   const cors = getCorsHeaders(req, "POST, OPTIONS");
@@ -25,7 +24,8 @@ export async function POST(req: Request) {
       );
     }
 
-    const user = await User.findOne({ email }).select("+password");
+    const cleanEmail = String(email).trim().toLowerCase();
+    const user = await User.findOne({ email: cleanEmail }).select("+password");
     if (!user) {
       return NextResponse.json(
         { success: false, error: "Invalid credentials" },
@@ -41,17 +41,13 @@ export async function POST(req: Request) {
       );
     }
 
-    // Create JWT Token for mobile app using verified secret
-    const token = jwt.sign(
-      {
-        id: user._id.toString(),
-        email: user.email,
-        role: user.role,
-        name: user.name,
-      },
-      getJwtSecret(),
-      { expiresIn: "30d" }
-    );
+    // Create JWT Token for mobile app using isolated mobile key & strict claims
+    const token = await signMobileAccessToken({
+      id: user._id.toString(),
+      email: user.email,
+      role: user.role,
+      name: user.name,
+    });
 
     return NextResponse.json(
       {

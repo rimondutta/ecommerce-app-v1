@@ -38,6 +38,11 @@ if (typeof module.registerHooks === 'function') {
 
 const promptsMod = await import('../src/lib/ai/prompts.ts');
 const providersMod = await import('../src/lib/ai/providers/index.ts');
+const cryptoMod = await import('../src/lib/ai/crypto.ts');
+
+process.env.AI_SETTINGS_ENCRYPTION_KEY =
+  process.env.AI_SETTINGS_ENCRYPTION_KEY ||
+  '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef';
 
 const {
   normalizeBanglaDigits,
@@ -101,8 +106,11 @@ test('AI Providers: Candidate resolution & automatic fallback chain', () => {
   const candidates = getAICandidateSpecs({
     activeProvider: 'gemini',
     fallbackProvider: 'openrouter',
-    gemini: { apiKey: 'gem-key-123456', model: 'gemini-3-flash-preview' },
-    openrouter: { apiKey: 'or-key-123456', model: 'meta-llama/llama-3.3-70b-instruct:free' },
+    gemini: { apiKey: cryptoMod.encryptApiKey('gem-key-123456'), model: 'gemini-3-flash-preview' },
+    openrouter: {
+      apiKey: cryptoMod.encryptApiKey('or-key-123456'),
+      model: 'meta-llama/llama-3.3-70b-instruct:free',
+    },
   });
 
   assert.equal(candidates.length, 2);
@@ -114,7 +122,10 @@ test('AI Providers: Candidate resolution & automatic fallback chain', () => {
   const ernieMigrated = getAICandidateSpecs({
     activeProvider: 'openrouter',
     fallbackProvider: 'none',
-    openrouter: { apiKey: 'or-key-123456', model: 'baidu/ernie-5.5-flash-preview:free' },
+    openrouter: {
+      apiKey: cryptoMod.encryptApiKey('or-key-123456'),
+      model: 'baidu/ernie-5.5-flash-preview:free',
+    },
   });
   assert.equal(ernieMigrated.length, 1);
   assert.equal(ernieMigrated[0].model, 'openrouter/free');

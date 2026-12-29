@@ -2,11 +2,10 @@ import { NextResponse } from "next/server";
 import connectToDatabase from "@/lib/db";
 import User from "@/models/User";
 import bcrypt from "bcryptjs";
-import jwt from "jsonwebtoken";
 import { randomUUID } from "crypto";
-import { getJwtSecret } from "@/lib/jwt-secret";
 import { getCorsHeaders, handleCorsPreflight } from "@/lib/cors";
 import { checkRateLimit, createRateLimitResponse, getClientIp } from "@/lib/ratelimit";
+import { signMobileAccessToken } from "@/lib/mobile-auth";
 
 export async function OPTIONS(req: Request) {
   return handleCorsPreflight(req, "POST, OPTIONS");
@@ -53,8 +52,9 @@ export async function POST(req: Request) {
 
     await connectToDatabase();
 
+    const cleanEmail = String(email).trim().toLowerCase();
     // Check if user exists, if not create them
-    let user = await User.findOne({ email });
+    let user = await User.findOne({ email: cleanEmail });
 
     if (!user) {
       // Create user without password (OAuth user)
@@ -63,7 +63,7 @@ export async function POST(req: Request) {
 
       user = await User.create({
         name: name || "Customer",
-        email,
+        email: cleanEmail,
         password: hashedPassword,
         image: picture,
         role: "customer",
@@ -77,17 +77,13 @@ export async function POST(req: Request) {
       }
     }
 
-    // Create JWT Token for mobile app using verified secret
-    const token = jwt.sign(
-      {
-        id: user._id.toString(),
-        email: user.email,
-        role: user.role,
-        name: user.name,
-      },
-      getJwtSecret(),
-      { expiresIn: "30d" }
-    );
+    // Create JWT Token for mobile app using isolated mobile key & strict claims
+    const token = await signMobileAccessToken({
+      id: user._id.toString(),
+      email: user.email,
+      role: user.role,
+      name: user.name,
+    });
 
     return NextResponse.json(
       {

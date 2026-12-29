@@ -34,7 +34,7 @@ export interface CsvParseResult {
  */
 export function parseCsvText(text: string): string[][] {
   // Strip BOM if present
-  let cleanText = text.replace(/^\uFEFF/, '')
+  const cleanText = text.replace(/^\uFEFF/, '')
   const rows: string[][] = []
   let currentRow: string[] = []
   let currentField = ''
@@ -296,52 +296,54 @@ export function generateSampleCsv(): string {
   return csvLines.join('\r\n')
 }
 
+export const PRODUCT_CSV_HEADERS = [
+  'Title',
+  'Slug',
+  'Price',
+  'Compare Price',
+  'Category',
+  'Inventory',
+  'Description',
+  'Age Range',
+  'Badge',
+  'Images',
+  'Tags',
+  'Status',
+] as const;
+
+export function formatProductCsvRow(p: Record<string, unknown>): string {
+  const categoryName =
+    typeof p.category === 'object' && p.category && 'name' in p.category
+      ? (p.category as { name?: string }).name || ''
+      : '';
+
+  const imagesStr = Array.isArray(p.images)
+    ? p.images.map((img) => (typeof img === 'object' && img?.url ? img.url : String(img))).join(';')
+    : '';
+
+  const tagsStr = Array.isArray(p.tags) ? p.tags.join(', ') : '';
+
+  return [
+    escapeCsvCell(p.title || ''),
+    escapeCsvCell(p.slug || ''),
+    escapeCsvCell(p.price ?? 0),
+    escapeCsvCell(p.compareAtPrice || ''),
+    escapeCsvCell(categoryName),
+    escapeCsvCell(p.inventory ?? 0),
+    escapeCsvCell(p.description || ''),
+    escapeCsvCell(p.ageRange || ''),
+    escapeCsvCell(p.badge || ''),
+    escapeCsvCell(imagesStr),
+    escapeCsvCell(tagsStr),
+    escapeCsvCell(p.isPublished ? 'Active' : 'Draft'),
+  ].join(',');
+}
+
 /**
  * Generate full CSV export of existing products
  */
 export function generateProductsCsv(products: Array<Record<string, unknown>>): string {
-  const headers = [
-    'Title',
-    'Slug',
-    'Price',
-    'Compare Price',
-    'Category',
-    'Inventory',
-    'Description',
-    'Age Range',
-    'Badge',
-    'Images',
-    'Tags',
-    'Status',
-  ]
-
-  const rows = products.map(p => {
-    const categoryName = typeof p.category === 'object' && p.category && 'name' in p.category
-      ? (p.category as { name?: string }).name || ''
-      : ''
-
-    const imagesStr = Array.isArray(p.images)
-      ? p.images.map(img => (typeof img === 'object' && img?.url ? img.url : String(img))).join(';')
-      : ''
-
-    const tagsStr = Array.isArray(p.tags) ? p.tags.join(', ') : ''
-
-    return [
-      escapeCsvCell(p.title || ''),
-      escapeCsvCell(p.slug || ''),
-      escapeCsvCell(p.price ?? 0),
-      escapeCsvCell(p.compareAtPrice || ''),
-      escapeCsvCell(categoryName),
-      escapeCsvCell(p.inventory ?? 0),
-      escapeCsvCell(p.description || ''),
-      escapeCsvCell(p.ageRange || ''),
-      escapeCsvCell(p.badge || ''),
-      escapeCsvCell(imagesStr),
-      escapeCsvCell(tagsStr),
-      escapeCsvCell(p.isPublished ? 'Active' : 'Draft'),
-    ].join(',')
-  })
-
-  return [headers.join(','), ...rows].join('\r\n')
+  const rows = products.map((p) => formatProductCsvRow(p));
+  return [PRODUCT_CSV_HEADERS.join(','), ...rows].join('\r\n');
 }
 

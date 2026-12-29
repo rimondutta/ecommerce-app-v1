@@ -4,7 +4,7 @@ import BlogPost from '@/models/BlogPost';
 import Image from 'next/image';
 import { notFound } from 'next/navigation';
 import Link from 'next/link';
-import { GoChevronLeft, GoChevronRight } from "react-icons/go";
+import { ChevronLeft, ChevronRight } from "lucide-react";
 
 
 interface BlogPostDoc {
@@ -89,7 +89,11 @@ const SingleBlogPage = async ({
       <div className="max-w-3xl mx-auto px-4 sm:px-8">
         <div
           className="prose prose-lg md:prose-xl max-w-none prose-p:font-body prose-p:font-light prose-p:text-zinc-700 prose-p:leading-relaxed prose-headings:font-serif prose-headings:font-light prose-headings:text-black prose-a:text-[#043224] prose-a:underline prose-li:font-body prose-li:font-light prose-li:text-zinc-700 prose-h1:text-5xl prose-h1:mt-16 prose-h1:mb-8 prose-h2:text-4xl prose-h2:mt-14 prose-h2:mb-6 prose-h3:text-3xl prose-h3:mt-12 prose-h3:mb-5 prose-h4:text-2xl prose-h4:mt-10 prose-h4:mb-4 prose-blockquote:border-l-4 prose-blockquote:border-black/20 prose-blockquote:pl-6 prose-blockquote:italic prose-blockquote:text-zinc-500 prose-hr:border-black/10 prose-hr:my-12"
-          dangerouslySetInnerHTML={{ __html: post.content }}
+          dangerouslySetInnerHTML={{
+            __html: (post.content || "")
+              .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, "")
+              .replace(/\son[a-z]+\s*=/gi, " data-removed-handler="),
+          }}
         />
 
         {/* ── Tags ── */}
@@ -107,7 +111,7 @@ const SingleBlogPage = async ({
         <div className="flex flex-col sm:flex-row items-center justify-between gap-8 mt-24 pt-12 border-t border-black/10">
           <Link href="/blogs" className="group flex flex-col items-center sm:items-start gap-3 cursor-pointer">
             <div className="flex items-center gap-2 font-mono text-[10px] uppercase tracking-[0.2em] font-bold text-zinc-400 group-hover:text-black transition-colors">
-              <GoChevronLeft size={16} />
+              <ChevronLeft size={16} />
               <span>Back to Editorial</span>
             </div>
           </Link>
@@ -115,7 +119,7 @@ const SingleBlogPage = async ({
           <Link href="/blogs" className="group flex flex-col items-center sm:items-end gap-3 cursor-pointer">
             <div className="flex items-center gap-2 font-mono text-[10px] uppercase tracking-[0.2em] font-bold text-zinc-400 group-hover:text-black transition-colors">
               <span>Next Article</span>
-              <GoChevronRight size={16} />
+              <ChevronRight size={16} />
             </div>
           </Link>
         </div>

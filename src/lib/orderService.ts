@@ -1,9 +1,10 @@
+import mongoose from 'mongoose';
 import connectToDatabase from '@/lib/db';
 import Order from '@/models/Order';
 import Product from '@/models/Product';
 import Coupon from '@/models/Coupon';
 import Settings from '@/models/Settings';
-import { calculateOrderPricing, CheckoutInputItem } from '@/lib/pricing';
+import { calculateOrderPricing, type CheckoutInputItem } from '@/lib/pricing';
 import { logger } from '@/lib/logger';
 import crypto from 'crypto';
 
@@ -25,7 +26,6 @@ export interface CreateOrderParams {
   notes?: string;
   couponCode?: string;
   source?: 'web' | 'ai_agent' | 'mobile';
-  stripePaymentIntentId?: string;
 }
 
 export interface CreateOrderResult {
@@ -115,7 +115,6 @@ export async function createStoreOrder(params: CreateOrderParams): Promise<Creat
     notes,
     couponCode,
     source = 'web',
-    stripePaymentIntentId,
   } = params;
 
   if (!items || !Array.isArray(items) || items.length === 0) {
@@ -154,20 +153,63 @@ export async function createStoreOrder(params: CreateOrderParams): Promise<Creat
     couponCode,
   });
 
-  // ── 2. Atomic Stock Reservation with Conditional Concurrency Check ──
-  // Ensures simultaneous orders cannot drive inventory negative.
+    // ── 2. Atomic Stock Reservation with Conditional Concurrency Check (Transaction-Backed when Supported) ──
+    // Ensures simultaneous orders cannot drive inventory negative.
   const reservedItems: Array<{
     productId: string;
     variantId?: string;
     quantity: number;
   }> = [];
 
-  try {
+  const session =
+    typeof mongoose.startSession === 'function'
+      ? await mongoose.startSession().catch(() => null)
+      : null;
+  let useTransaction = Boolean(session);
+
+  if (session && useTransaction) {
+    try {
+      session.startTransaction();
+    } catch {
+      useTransaction = false;
+      await session.endSession().catch(() => undefined);
+    }
+  }
+
+  const rollbackReservedStock = async () => {
+    for (const reserved of reservedItems) {
+      if (reserved.variantId) {
+        await Product.updateOne(
+          { _id: reserved.productId, 'variants._id': reserved.variantId },
+          {
+            $inc: {
+              'variants.$.stock': reserved.quantity,
+              inventory: reserved.quantity,
+              soldCount: -reserved.quantity,
+            },
+          }
+        ).catch((err) => logger.error('Rollback failure for variant', err, reserved));
+      } else {
+        await Product.updateOne(
+          { _id: reserved.productId },
+          {
+            $inc: {
+              inventory: reserved.quantity,
+              soldCount: -reserved.quantity,
+            },
+          }
+        ).catch((err) => logger.error('Rollback failure for product', err, reserved));
+      }
+    }
+  };
+
+  const reserveAndPersist = async (txSession: mongoose.ClientSession | null) => {
+    const sessionOpt = txSession ? { session: txSession } : undefined;
+
     for (const item of pricing.items) {
       let reservationResult;
 
       if (item.variantId) {
-        // Atomic conditional update on specific variant with sufficient stock
         reservationResult = await Product.updateOne(
           {
             _id: item.product,
@@ -184,10 +226,10 @@ export async function createStoreOrder(params: CreateOrderParams): Promise<Creat
               inventory: -item.quantity,
               soldCount: item.quantity,
             },
-          }
+          },
+          sessionOpt
         );
       } else {
-        // Atomic conditional update on product-level inventory with sufficient stock
         reservationResult = await Product.updateOne(
           {
             _id: item.product,
@@ -198,7 +240,8 @@ export async function createStoreOrder(params: CreateOrderParams): Promise<Creat
               inventory: -item.quantity,
               soldCount: item.quantity,
             },
-          }
+          },
+          sessionOpt
         );
       }
 
@@ -208,48 +251,41 @@ export async function createStoreOrder(params: CreateOrderParams): Promise<Creat
           variantId: item.variantId?.toString(),
           requestedQty: item.quantity,
         });
-
-        // Rollback all items reserved in this transaction up to this point
-        for (const reserved of reservedItems) {
-          if (reserved.variantId) {
-            await Product.updateOne(
-              { _id: reserved.productId, 'variants._id': reserved.variantId },
-              {
-                $inc: {
-                  'variants.$.stock': reserved.quantity,
-                  inventory: reserved.quantity,
-                  soldCount: -reserved.quantity,
-                },
-              }
-            ).catch((err) => logger.error('Rollback failure for variant', err, reserved));
-          } else {
-            await Product.updateOne(
-              { _id: reserved.productId },
-              {
-                $inc: {
-                  inventory: reserved.quantity,
-                  soldCount: -reserved.quantity,
-                },
-              }
-            ).catch((err) => logger.error('Rollback failure for product', err, reserved));
-          }
-        }
-
         throw new Error(`Insufficient stock for "${item.title}". It may have just sold out.`);
       }
 
-      reservedItems.push({
-        productId: item.product.toString(),
-        variantId: item.variantId ? item.variantId.toString() : undefined,
-        quantity: item.quantity,
-      });
+      if (!txSession) {
+        reservedItems.push({
+          productId: item.product.toString(),
+          variantId: item.variantId ? item.variantId.toString() : undefined,
+          quantity: item.quantity,
+        });
+      }
     }
 
-    // ── 3. Generate Cryptographically Secure Access Token for Guest Invoices ──
+    if (pricing.couponCode) {
+      const couponUpdate = await Coupon.updateOne(
+        {
+          code: pricing.couponCode,
+          isActive: true,
+          $or: [
+            { maxUses: null },
+            { maxUses: { $exists: false } },
+            { $expr: { $lt: ['$usedCount', '$maxUses'] } },
+          ],
+        },
+        { $inc: { usedCount: 1 } },
+        sessionOpt
+      );
+      if (couponUpdate.matchedCount === 0) {
+        throw new Error('Coupon usage limit reached or coupon became inactive.');
+      }
+    }
+
     const rawGuestAccessToken = crypto.randomBytes(32).toString('hex');
     const guestAccessTokenHash = crypto.createHash('sha256').update(rawGuestAccessToken).digest('hex');
+    const shortId = crypto.randomBytes(4).toString('hex').toUpperCase();
 
-    // ── 4. Persist Order Record with Authoritative Totals ──
     const orderData: Record<string, unknown> = {
       customerName: String(customerName || '').trim(),
       items: pricing.items,
@@ -274,23 +310,50 @@ export async function createStoreOrder(params: CreateOrderParams): Promise<Creat
       fulfillmentStatus: 'unfulfilled',
       guestAccessToken: rawGuestAccessToken,
       guestAccessTokenHash,
+      shortId,
       source,
-      stripePaymentIntentId,
     };
 
     if (normalizedEmail) {
       orderData.customerEmail = normalizedEmail;
     }
 
-    const order = await Order.create(orderData);
+    const createdDocs = txSession
+      ? await Order.create([orderData], { session: txSession })
+      : await Order.create([orderData]);
+    const order = Array.isArray(createdDocs) ? createdDocs[0] : createdDocs;
 
-    // Atomically increment coupon count if applicable
-    if (pricing.couponCode) {
-      await Coupon.updateOne(
-        { code: pricing.couponCode },
-        { $inc: { usedCount: 1 } }
-      ).catch((err: unknown) => logger.error('Failed to increment coupon usedCount', err));
+    return { order, rawGuestAccessToken };
+  };
+
+  let persistedResult: { order: { _id: { toString(): string }; customerName?: string; customerEmail?: string; shippingAddress?: Record<string, unknown>; paymentMethod?: string }; rawGuestAccessToken: string };
+
+  try {
+    if (useTransaction && session) {
+      try {
+        persistedResult = await reserveAndPersist(session);
+        await session.commitTransaction();
+      } catch (txErr: unknown) {
+        await session.abortTransaction().catch(() => undefined);
+        const msg = txErr instanceof Error ? txErr.message : String(txErr);
+        // Standalone MongoDB or in-memory test driver without replica set: retry safely with atomic compensation rollback
+        if (
+          msg.includes('Transaction numbers are only allowed') ||
+          msg.includes('replica set') ||
+          msg.includes('ClientSession')
+        ) {
+          persistedResult = await reserveAndPersist(null);
+        } else {
+          throw txErr;
+        }
+      } finally {
+        await session.endSession().catch(() => undefined);
+      }
+    } else {
+      persistedResult = await reserveAndPersist(null);
     }
+
+    const { order, rawGuestAccessToken } = persistedResult;
 
     logger.info('Order created with verified stock and pricing', {
       orderId: order._id.toString(),
@@ -302,16 +365,23 @@ export async function createStoreOrder(params: CreateOrderParams): Promise<Creat
     // ── 5. Asynchronous Background Side Effects ──
     const notificationPayload = {
       orderId: order._id.toString(),
-      customerName: order.customerName,
-      customerEmail: order.customerEmail,
+      customerName: order.customerName || customerName || 'Customer',
+      customerEmail: order.customerEmail || normalizedEmail || '',
       totalAmount: pricing.totalAmount,
       items: pricing.items.map((i) => ({
         title: i.title,
         price: i.price,
         quantity: i.quantity,
       })),
-      shippingAddress: order.shippingAddress,
-      paymentMethod: order.paymentMethod,
+      shippingAddress: {
+        name: String(order.shippingAddress?.name || order.customerName || customerName || 'Customer'),
+        phone: String(order.shippingAddress?.phone || shippingAddress?.phone || ''),
+        addressLine1: String(order.shippingAddress?.addressLine1 || shippingAddress?.addressLine1 || ''),
+        city: String(order.shippingAddress?.city || shippingAddress?.city || 'Dhaka'),
+        postcode: String(order.shippingAddress?.postcode || shippingAddress?.postcode || ''),
+        country: String(order.shippingAddress?.country || shippingAddress?.country || 'Bangladesh'),
+      },
+      paymentMethod: order.paymentMethod || paymentMethod,
       shippingCost: pricing.shippingCost,
     };
 
@@ -330,11 +400,11 @@ export async function createStoreOrder(params: CreateOrderParams): Promise<Creat
       import('@/lib/googleSheets').then(({ appendOrderToSheet }) =>
         appendOrderToSheet({
           orderId: order._id.toString(),
-          customerName: order.customerName,
+          customerName: order.customerName || '',
           customerEmail: order.customerEmail,
-          phone: order.shippingAddress?.phone,
-          addressLine1: order.shippingAddress?.addressLine1,
-          city: order.shippingAddress?.city,
+          phone: (order.shippingAddress?.phone as string | undefined),
+          addressLine1: (order.shippingAddress?.addressLine1 as string | undefined),
+          city: (order.shippingAddress?.city as string | undefined),
           paymentMethod: order.paymentMethod,
           items: pricing.items.map((i) => ({
             title: i.title,
@@ -365,32 +435,8 @@ export async function createStoreOrder(params: CreateOrderParams): Promise<Creat
       })),
     };
   } catch (error) {
-    // If order persistence failed after reservations succeeded, rollback all reserved stock
     if (reservedItems.length > 0) {
-      for (const reserved of reservedItems) {
-        if (reserved.variantId) {
-          await Product.updateOne(
-            { _id: reserved.productId, 'variants._id': reserved.variantId },
-            {
-              $inc: {
-                'variants.$.stock': reserved.quantity,
-                inventory: reserved.quantity,
-                soldCount: -reserved.quantity,
-              },
-            }
-          ).catch((e) => logger.error('Rollback error after Order.create failure', e));
-        } else {
-          await Product.updateOne(
-            { _id: reserved.productId },
-            {
-              $inc: {
-                inventory: reserved.quantity,
-                soldCount: -reserved.quantity,
-              },
-            }
-          ).catch((e) => logger.error('Rollback error after Order.create failure', e));
-        }
-      }
+      await rollbackReservedStock();
     }
     throw error;
   }

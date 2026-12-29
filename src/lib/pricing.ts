@@ -225,23 +225,31 @@ export async function calculateOrderPricing(
     const code = rawCouponCode.trim().toUpperCase();
     const coupon = await Coupon.findOne({ code, isActive: true });
 
-    if (coupon) {
-      const now = new Date();
-      const isExpired = coupon.expiresAt && new Date(coupon.expiresAt) < now;
-      const isMaxUsed = coupon.maxUses > 0 && coupon.usedCount >= coupon.maxUses;
-      const minOrderNotMet = coupon.minOrderAmount > 0 && subtotal < coupon.minOrderAmount;
-
-      if (!isExpired && !isMaxUsed && !minOrderNotMet) {
-        appliedCouponCode = code;
-        if (coupon.discountType === 'percentage') {
-          discountAmount = Math.round(((subtotal * coupon.discountValue) / 100) * 100) / 100;
-        } else {
-          discountAmount = coupon.discountValue;
-        }
-        // Cap discount so it never exceeds subtotal
-        discountAmount = Math.min(discountAmount, subtotal);
-      }
+    if (!coupon) {
+      throw new Error(`Invalid or inactive coupon code "${code}".`);
     }
+
+    const now = new Date();
+    if (coupon.expiresAt && new Date(coupon.expiresAt) < now) {
+      throw new Error(`Coupon "${code}" has expired.`);
+    }
+    if (coupon.maxUses > 0 && coupon.usedCount >= coupon.maxUses) {
+      throw new Error(`Coupon "${code}" has reached its usage limit.`);
+    }
+    if (coupon.minOrderAmount > 0 && subtotal < coupon.minOrderAmount) {
+      throw new Error(
+        `Coupon "${code}" requires a minimum order subtotal of ৳${coupon.minOrderAmount}.`
+      );
+    }
+
+    appliedCouponCode = code;
+    if (coupon.discountType === 'percentage') {
+      discountAmount = Math.round(((subtotal * coupon.discountValue) / 100) * 100) / 100;
+    } else {
+      discountAmount = coupon.discountValue;
+    }
+    // Cap discount so it never exceeds subtotal
+    discountAmount = Math.min(discountAmount, subtotal);
   }
 
   // Round values to 2 decimal places to prevent floating-point precision issues

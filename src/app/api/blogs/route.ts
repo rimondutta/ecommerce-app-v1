@@ -1,13 +1,17 @@
 import { NextResponse } from 'next/server';
+import { getServerSession } from 'next-auth';
+import { authOptions } from '@/lib/auth';
 import dbConnect from '@/lib/db';
 import BlogPost from '@/models/BlogPost';
 
 export async function GET() {
   try {
     await dbConnect();
-    
+
     const posts = await BlogPost.find({ isPublished: true })
+      .select('_id title slug excerpt category featuredImage readingTime publishedAt createdAt')
       .sort({ publishedAt: -1 })
+      .limit(50)
       .lean();
 
     return NextResponse.json(posts, {
@@ -25,9 +29,16 @@ export async function GET() {
 
 export async function POST(req: Request) {
   try {
+    const session = await getServerSession(authOptions);
+    if (!session?.user) {
+      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    }
+    if (!['admin', 'manager'].includes(session.user.role)) {
+      return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
+    }
+
     await dbConnect();
-    
-    // NOTE: Ideally add session check here for admin/manager role
+
     const data = await req.json();
     
     if (!data.title || !data.content || !data.featuredImage?.url) {

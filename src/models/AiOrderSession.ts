@@ -37,7 +37,6 @@ const AiOrderSessionSchema = new mongoose.Schema(
       type: String,
       required: true,
       unique: true,
-      index: true,
     },
     productId: {
       type: mongoose.Schema.Types.ObjectId,

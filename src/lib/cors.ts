@@ -14,20 +14,27 @@ import { NextRequest, NextResponse } from "next/server";
 
 // Default trusted origins if MOBILE_ALLOWED_ORIGINS is not explicitly configured
 const DEFAULT_ALLOWED_ORIGINS = [
-  "https://toyhourse.com",
-  "https://www.toyhourse.com",
-  "https://app.toyhourse.com",
+  "https://toyhourse.shop",
+  "https://www.toyhourse.shop",
+  "https://app.toyhourse.shop",
 ];
 
 function getAllowedOrigins(): string[] {
   const envOrigins = process.env.MOBILE_ALLOWED_ORIGINS || process.env.MOBILE_ORIGIN;
-  if (!envOrigins) {
-    return process.env.NODE_ENV === "production" ? DEFAULT_ALLOWED_ORIGINS : [];
+  const list = envOrigins
+    ? envOrigins
+        .split(",")
+        .map((o) => o.trim())
+        .filter(Boolean)
+    : process.env.NODE_ENV === "production"
+    ? [...DEFAULT_ALLOWED_ORIGINS]
+    : [];
+
+  const siteUrl = (process.env.NEXT_PUBLIC_SITE_URL || process.env.NEXTAUTH_URL || "").trim().replace(/\/+$/, "");
+  if (siteUrl && siteUrl.startsWith("https://") && !list.includes(siteUrl)) {
+    list.push(siteUrl);
   }
-  return envOrigins
-    .split(",")
-    .map((o) => o.trim())
-    .filter(Boolean);
+  return list;
 }
 
 export function isOriginAllowed(origin: string | null): boolean {

@@ -12,7 +12,6 @@ const VariationValueSchema = new mongoose.Schema(
       type: mongoose.Schema.Types.ObjectId,
       ref: 'VariationType',
       required: true,
-      index: true,
     },
     value: { type: String, required: true, trim: true },
     slug: { type: String, required: true, lowercase: true, trim: true },

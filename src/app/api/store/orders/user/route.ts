@@ -5,13 +5,19 @@ import Product from '@/models/Product';
 import { getServerSession } from 'next-auth';
 import { authOptions } from '@/lib/auth';
 import { getBearerSession } from '@/lib/mobile-auth';
+import { getCorsHeaders, handleCorsPreflight } from '@/lib/cors';
+
+export async function OPTIONS(req: NextRequest) {
+  return handleCorsPreflight(req, 'GET, OPTIONS');
+}
 
 export async function GET(req: NextRequest) {
+  const cors = getCorsHeaders(req, 'GET, OPTIONS');
   try {
     const session = (await getBearerSession(req)) || (await getServerSession(authOptions));
 
     if (!session?.user?.email) {
-      return NextResponse.json({ error: 'Unauthorized access' }, { status: 401 });
+      return NextResponse.json({ error: 'Unauthorized access' }, { status: 401, headers: cors });
     }
 
     await connectToDatabase();
@@ -20,8 +26,6 @@ export async function GET(req: NextRequest) {
       new Set([session.user.email, session.user.email.toLowerCase()])
     );
 
-    // Performance: .select() returns only fields the /account & mobile UI need
-    // Performance: .lean() returns plain JS objects instead of full Mongoose Documents
     const orders = await Order.find({ customerEmail: { $in: emailVariants } })
       .select(
         '_id items subtotal discountAmount shippingCost totalAmount paymentStatus fulfillmentStatus courierStatus courier estimatedDeliveryDate createdAt updatedAt shippingAddress invoiceNumber invoiceUrl paymentMethod customerName'
@@ -29,7 +33,6 @@ export async function GET(req: NextRequest) {
       .sort({ createdAt: -1 })
       .lean();
 
-    // Collect product IDs to resolve storefront slugs cleanly without altering item shape
     const productIdSet = new Set<string>();
     for (const order of orders) {
       const items = (order as { items?: Array<{ product?: unknown }> }).items;
@@ -57,11 +60,11 @@ export async function GET(req: NextRequest) {
       }
     }
 
-    // Security: Explicitly mark as private — prevents CDN/proxy from caching user-specific data
     return NextResponse.json(
       { success: true, orders, productSlugs },
       {
         headers: {
+          ...cors,
           'Cache-Control': 'private, no-store',
         },
       }
@@ -69,8 +72,8 @@ export async function GET(req: NextRequest) {
   } catch (error: unknown) {
     console.error('User Orders Fetch error:', error);
     return NextResponse.json(
-      { error: error instanceof Error ? error.message : String(error) },
-      { status: 500 }
+      { error: 'Internal Server Error' },
+      { status: 500, headers: cors }
     );
   }
 }

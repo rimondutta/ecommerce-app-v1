@@ -28,9 +28,10 @@ export default function AdminBlogListPage() {
     try {
       setLoading(true);
       // Fetch ALL blogs (published + draft) for admin view
-      const res = await fetch("/api/admin/blogs");
+      const res = await fetch("/api/admin/blogs?format=paginated&limit=100");
+      if (!res.ok) throw new Error("Failed to load blog posts");
       const data = await res.json();
-      setBlogs(data);
+      setBlogs(Array.isArray(data) ? data : (data.blogs || []));
     } catch {
       showToast("Failed to load blog posts", "error");
     } finally {
@@ -42,10 +43,11 @@ export default function AdminBlogListPage() {
     let ignore = false;
     async function load() {
       try {
-        const res = await fetch("/api/admin/blogs");
+        const res = await fetch("/api/admin/blogs?format=paginated&limit=100");
+        if (!res.ok) throw new Error("Failed to load blog posts");
         const data = await res.json();
         if (!ignore) {
-          setBlogs(data);
+          setBlogs(Array.isArray(data) ? data : (data.blogs || []));
         }
       } catch {
         if (!ignore) {

@@ -1,47 +1,38 @@
 import { NextResponse } from 'next/server';
-
-interface VariantLean {
-  _id?: { toString(): string };
-  price?: number;
-  stock?: number;
-}
-
-interface ProductLeanDoc {
-  _id: { toString(): string };
-  price: number;
-  variants?: VariantLean[];
-  inventory?: number;
-}
 import { z } from 'zod';
-import connectToDatabase from '@/lib/db';
-import Order from '@/models/Order';
-import Product from '@/models/Product';
 import { checkRateLimit, createRateLimitResponse, getClientIp } from '@/lib/ratelimit';
+import { createStoreOrder } from '@/lib/orderService';
+import { resolveUserSession } from '@/lib/resolve-user-session';
 
-const OrderItemSchema = z.object({
-  productId: z.string().min(1, "Product ID is required"),
-  variantId: z.string().optional(),
-  quantity: z.number().int().min(1).max(99), // Sanitize: cap qty at 99
-  title: z.string().min(1),
+const V1OrderItemSchema = z.object({
+  productId: z.string().trim().min(1, 'Product ID is required'),
+  variantId: z.string().trim().optional(),
+  quantity: z.number().int().min(1).max(99),
+  variantOptions: z.record(z.string(), z.string()).optional(),
+  // Optional display metadata from legacy clients; authoritative values come from MongoDB
+  title: z.string().optional(),
   image: z.string().optional(),
-  // price is intentionally removed from client schema — server will enforce it
 });
 
-const OrderSchema = z.object({
-  customerName: z.string().min(1, "Name is required"),
-  customerEmail: z.string().email("Invalid email address").optional(),
-  items: z.array(OrderItemSchema).min(1, "At least one item is required"),
-  totalAmount: z.number().min(0), // Client value — will be overwritten by server calculation
-  shippingCost: z.number().min(0).default(0),
-  shippingZone: z.string().optional(),
-  notes: z.string().optional(),
+const V1OrderSchema = z.object({
+  customerName: z.string().trim().min(1, 'Name is required').max(120),
+  customerEmail: z.string().trim().email('Invalid email address').optional(),
+  items: z.array(V1OrderItemSchema).min(1, 'At least one item is required').max(50),
+  // Accepted as optional legacy fields so old clients do not fail schema validation,
+  // but NEVER trusted — createStoreOrder recalculates pricing & shipping from MongoDB.
+  totalAmount: z.number().min(0).optional(),
+  shippingCost: z.number().min(0).optional(),
+  shippingZone: z.enum(['inside_dhaka', 'outside_dhaka']).optional(),
+  couponCode: z.string().trim().max(50).optional(),
+  notes: z.string().trim().max(500).optional(),
   paymentMethod: z.enum(['cod', 'bkash', 'card']).default('cod'),
   shippingAddress: z.object({
-    addressLine1: z.string().min(1, "Address is required"),
-    city: z.string().min(1, "City is required"),
-    postcode: z.string().default(""),
-    country: z.string().default("Bangladesh"),
-    phone: z.string().min(1, "Phone is required"),
+    name: z.string().trim().optional(),
+    addressLine1: z.string().trim().min(1, 'Address is required').max(300),
+    city: z.string().trim().min(1, 'City is required').max(100),
+    postcode: z.string().trim().max(30).default(''),
+    country: z.string().trim().max(80).default('Bangladesh'),
+    phone: z.string().trim().min(5, 'Phone is required').max(30),
   }),
 });
 
@@ -54,7 +45,7 @@ export async function POST(req: Request) {
     }
 
     const body = await req.json();
-    const parsed = OrderSchema.safeParse(body);
+    const parsed = V1OrderSchema.safeParse(body);
 
     if (!parsed.success) {
       return NextResponse.json(
@@ -64,136 +55,54 @@ export async function POST(req: Request) {
     }
 
     const orderData = parsed.data;
+    const session = await resolveUserSession(req).catch(() => null);
+    const authoritativeEmail =
+      orderData.customerEmail?.toLowerCase().trim() ||
+      session?.email?.toLowerCase().trim() ||
+      undefined;
 
-    await connectToDatabase();
-
-    // ─── SERVER-SIDE PRICE ENFORCEMENT ───────────────────────────────────────
-    // NEVER trust prices from the client. Fetch real prices from the DB.
-    const productIds = [...new Set(orderData.items.map(i => i.productId))];
-    const dbProducts = await Product.find({ _id: { $in: productIds } })
-      .select('_id price variants')
-      .lean() as ProductLeanDoc[];
-
-    const productMap = new Map(dbProducts.map(p => [p._id.toString(), p]));
-
-    const verifiedItems = orderData.items.map(item => {
-      const dbProduct = productMap.get(item.productId);
-      if (!dbProduct) throw new Error(`Product not found: ${item.productId}`);
-
-      let serverPrice = dbProduct.price;
-      // If a variantId was sent, use the variant's price instead
-      if (item.variantId && dbProduct.variants?.length) {
-        const variant = dbProduct.variants.find(
-          (v: VariantLean) => v._id?.toString() === item.variantId
-        );
-        if (variant?.price) serverPrice = variant.price;
-      }
-
-      return {
-        product: item.productId,
-        variantId: item.variantId,
-        quantity: item.quantity,
-        price: serverPrice, // ← always use DB price
-        title: item.title,
-        image: item.image,
-      };
-    });
-
-    // Recalculate total from server-verified prices
-    const verifiedSubtotal = verifiedItems.reduce(
-      (sum, item) => sum + item.price * item.quantity, 0
-    );
-    const verifiedTotal = verifiedSubtotal + (orderData.shippingCost || 0);
-    // ─────────────────────────────────────────────────────────────────────────
-
-    const orderDoc = {
-      customerName: orderData.customerName.trim(),
-      customerEmail: orderData.customerEmail?.toLowerCase().trim(),
-      items: verifiedItems,
-      totalAmount: verifiedTotal,   // ← server-calculated, not client-supplied
-      shippingCost: orderData.shippingCost,
-      shippingZone: orderData.shippingZone,
-      notes: orderData.notes,
-      shippingAddress: orderData.shippingAddress,
-      paymentMethod: orderData.paymentMethod,
-      paymentStatus: 'pending',
-      fulfillmentStatus: 'unfulfilled',
-    };
-
-    const order = await Order.create(orderDoc);
-
-    // Background tasks (Invoice, Email, Telegram)
-    // MUST await in serverless environments, otherwise the process is killed before they finish
-    const notificationPayload = {
-      orderId: order._id.toString(),
-      customerName: orderData.customerName,
-      customerEmail: orderData.customerEmail || '',
-      totalAmount: verifiedTotal,
-      shippingCost: orderData.shippingCost,
-      shippingZone: orderData.shippingZone,
-      notes: orderData.notes,
-      paymentMethod: orderData.paymentMethod,
-      shippingAddress: orderData.shippingAddress,
-      items: verifiedItems.map(item => ({
-        title: item.title,
-        quantity: item.quantity,
-        price: item.price,
-        productId: item.product,
-        variantId: item.variantId,
-        image: item.image,
-      })),
-    };
-
-    await Promise.allSettled([
-      import('@/lib/invoice/generateInvoicePdf').then(({ generateInvoiceForOrder }) => generateInvoiceForOrder(order._id.toString())),
-      orderData.customerEmail ? import('@/lib/nodemailer').then(({ sendOrderConfirmationEmail }) => sendOrderConfirmationEmail(notificationPayload)) : Promise.resolve(),
-      import('@/lib/telegram').then(({ sendTelegramNotification }) => sendTelegramNotification(notificationPayload)),
-      import('@/lib/googleSheets').then(({ appendOrderToSheet }) =>
-        appendOrderToSheet({
-          orderId: order._id.toString(),
-          customerName: orderData.customerName,
-          customerEmail: orderData.customerEmail,
+    try {
+      const result = await createStoreOrder({
+        customerName: orderData.customerName,
+        customerEmail: authoritativeEmail,
+        items: orderData.items.map((item) => ({
+          productId: item.productId,
+          variantId: item.variantId,
+          quantity: item.quantity,
+          variantOptions: item.variantOptions,
+        })),
+        shippingAddress: {
+          name: orderData.shippingAddress.name || orderData.customerName,
+          email: authoritativeEmail,
           phone: orderData.shippingAddress.phone,
           addressLine1: orderData.shippingAddress.addressLine1,
           city: orderData.shippingAddress.city,
-          paymentMethod: orderData.paymentMethod,
-          items: verifiedItems.map(i => ({ title: i.title, quantity: i.quantity, price: i.price })),
-          shippingCost: orderData.shippingCost,
-          totalAmount: verifiedTotal,
-          fulfillmentStatus: 'unfulfilled',
-        })
-      ),
-    ]).catch(err => console.error('Background tasks error:', err));
+          postcode: orderData.shippingAddress.postcode,
+          country: orderData.shippingAddress.country,
+        },
+        paymentMethod: orderData.paymentMethod,
+        shippingZone: orderData.shippingZone,
+        notes: orderData.notes,
+        couponCode: orderData.couponCode,
+        source: session ? 'mobile' : 'web',
+      });
 
-    // Inventory Bulk Write (use verifiedItems which has correct product references)
-    const inventoryOps = verifiedItems.map(item => {
-      if (item.variantId) {
-        return {
-          updateOne: {
-            filter: { _id: item.product, 'variants._id': item.variantId },
-            update: { $inc: { 'variants.$.stock': -item.quantity, soldCount: item.quantity } },
-          },
-        };
-      } else {
-        return {
-          updateOne: {
-            filter: { _id: item.product },
-            update: { $inc: { inventory: -item.quantity, soldCount: item.quantity } },
-          },
-        };
-      }
-    });
-
-    if (inventoryOps.length > 0) {
-      await Product.bulkWrite(inventoryOps).catch((err: unknown) =>
-        console.error('Failed to update inventory via bulkWrite:', err)
-      );
+      return NextResponse.json({
+        data: {
+          orderId: result.orderId,
+          guestAccessToken: result.guestAccessToken,
+          subtotal: result.subtotal,
+          shippingCost: result.shippingCost,
+          discountAmount: result.discountAmount,
+          totalAmount: result.totalAmount,
+          message: 'Order created successfully',
+        },
+        error: null,
+      });
+    } catch (orderError: unknown) {
+      const msg = orderError instanceof Error ? orderError.message : 'Order validation failed';
+      return NextResponse.json({ data: null, error: msg }, { status: 400 });
     }
-
-    return NextResponse.json({ 
-      data: { orderId: order._id, message: 'Order created successfully' },
-      error: null
-    });
   } catch (err: unknown) {
     console.error('Order Creation error:', err);
     return NextResponse.json(

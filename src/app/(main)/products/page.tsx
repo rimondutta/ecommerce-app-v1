@@ -41,19 +41,15 @@ async function getFilterMetadata() {
   const { withCache } = await import("@/lib/cache");
   return await withCache("catalog:filter_metadata:v1", 3600, async () => {
     await connectToDatabase();
-    const [cats, vTypes, vVals, ages, catCounts, usedVarValues, varProducts] = await Promise.all([
-      Category.find({ isActive: { $ne: false } }).select("name slug").sort({ name: 1 }).lean(),
-      VariationType.find({}).select("name slug displayType").sort({ name: 1 }).lean(),
-      VariationValue.find({}).select("variationType value slug colorHex sortOrder").sort({ sortOrder: 1, value: 1 }).lean(),
+    const [cats, vTypes, vVals, ages, catCounts, varProducts] = await Promise.all([
+      Category.find({ isActive: { $ne: false } }).select("name slug").sort({ name: 1 }).limit(150).lean(),
+      VariationType.find({}).select("name slug displayType").sort({ name: 1 }).limit(100).lean(),
+      VariationValue.find({}).select("variationType value slug colorHex sortOrder").sort({ sortOrder: 1, value: 1 }).limit(500).lean(),
       Product.distinct("ageRange", { isPublished: true }),
       Product.aggregate([
         { $match: { isPublished: true } },
         { $group: { _id: "$category", count: { $sum: 1 } } },
       ]),
-      Product.distinct("variants.combination.variationValue", {
-        isPublished: true,
-        hasVariations: true,
-      }),
       Product.find({ isPublished: true, hasVariations: true })
         .select("variationTypes variants.combination variants.combinationLabel variants.isActive")
         .lean(),
@@ -142,9 +138,20 @@ async function getFilterMetadata() {
       }
     });
 
-    const usedVarValueSet = new Set(
-      (usedVarValues as Array<unknown>).map((id) => String(id))
-    );
+    const usedVarValueSet = new Set<string>();
+    for (const prod of varProducts as Array<{
+      variants?: Array<{ combination?: Array<{ variationValue?: unknown }> }>;
+    }>) {
+      if (!Array.isArray(prod.variants)) continue;
+      for (const v of prod.variants) {
+        if (!Array.isArray(v.combination)) continue;
+        for (const c of v.combination) {
+          const valObj = c.variationValue as { _id?: unknown } | string | undefined;
+          const valId = String(typeof valObj === "object" && valObj?._id ? valObj._id : valObj || "");
+          if (valId) usedVarValueSet.add(valId);
+        }
+      }
+    }
 
     const discoveredSizesMap = new Map<string, { label: string; slug: string }>();
     const discoveredColorsMap = new Map<string, { name: string; hex: string; slug: string }>();

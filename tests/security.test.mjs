@@ -150,14 +150,14 @@ test('Security: Sensitive Data Masking & Redaction', async (t) => {
     user: 'john@example.com',
     password: 'SuperSecretPassword123!',
     apiKey: 'sk_live_93810293810293',
-    stripeWebhookSecret: 'whsec_981237912',
+    webhookSecret: 'whsec_981237912',
     orderTotal: 1500,
   };
 
   const redacted = redact(sensitivePayload);
   assert.equal(redacted.password, '[REDACTED]');
   assert.equal(redacted.apiKey, '[REDACTED]');
-  assert.equal(redacted.stripeWebhookSecret, '[REDACTED]');
+  assert.equal(redacted.webhookSecret, '[REDACTED]');
   assert.equal(redacted.orderTotal, 1500);
 });
 

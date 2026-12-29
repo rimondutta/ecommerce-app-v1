@@ -4,7 +4,7 @@ import React from "react";
 import Image from "next/image";
 import Link from "next/link";
 import AnimatedReveal from "@/components/ui/AnimatedReveal";
-import { FaApple, FaGooglePlay, FaGithub } from "react-icons/fa";
+import { Smartphone, Play, Code2 } from "lucide-react";
 
 export default function AppDownloadSection() {
   return (
@@ -39,7 +39,7 @@ export default function AppDownloadSection() {
                 href="/download"
                 className="group flex items-center gap-4 bg-[#D5AEFD] text-slate-900 border border-[#D5AEFD] px-8 py-4 hover:bg-[#D5AEFD]/90 transition-colors duration-300 w-full sm:w-auto justify-center rounded-2xl shadow-sm"
               >
-                <FaApple className="w-6 h-6" />
+                <Smartphone className="w-6 h-6" />
                 <div className="flex flex-col items-start">
                   <span className="font-mono text-[9px] font-bold uppercase tracking-wider leading-none opacity-80">Download on the</span>
                   <span className="font-body text-sm font-bold uppercase tracking-widest leading-tight">App Store</span>
@@ -50,7 +50,7 @@ export default function AppDownloadSection() {
                 href="/download"
                 className="group flex items-center gap-4 bg-transparent border border-[#D5AEFD] text-slate-900 px-8 py-4 hover:bg-[#D5AEFD] transition-colors duration-300 w-full sm:w-auto justify-center rounded-2xl"
               >
-                <FaGooglePlay className="w-5 h-5" />
+                <Play className="w-5 h-5" />
                 <div className="flex flex-col items-start">
                   <span className="font-mono text-[9px] font-bold uppercase tracking-wider leading-none opacity-80">GET IT ON</span>
                   <span className="font-body text-sm font-bold uppercase tracking-widest leading-tight">Google Play</span>
@@ -63,7 +63,7 @@ export default function AppDownloadSection() {
                 rel="noopener noreferrer"
                 className="group flex items-center gap-4 bg-slate-900 text-white px-8 py-4 hover:bg-slate-800 transition-colors duration-300 w-full sm:w-auto justify-center rounded-2xl shadow-sm"
               >
-                <FaGithub className="w-5 h-5 text-white" />
+                <Code2 className="w-5 h-5 text-white" />
                 <div className="flex flex-col items-start">
                   <span className="font-mono text-[9px] font-bold uppercase tracking-wider leading-none text-slate-400">View Source Code</span>
                   <span className="font-body text-sm font-bold uppercase tracking-widest leading-tight text-white">GitHub Repo</span>

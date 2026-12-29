@@ -66,8 +66,20 @@ function resolveApiRateLimit(
 ): { tier: RateLimitTier; skipRedis?: boolean } | null {
   if (!pathname.startsWith('/api/')) return null;
 
-  if (SENSITIVE_AUTH_PREFIXES.some((prefix) => pathname.startsWith(prefix))) {
+  // MCP Gateway & OAuth routes manage their own specialized rate limits & Bearer/CORS headers
+  if (pathname === '/api/mcp' || pathname.startsWith('/api/mcp/')) {
+    return null;
+  }
+
+  // NextAuth credentials callback has no custom route.ts handler; enforce full Redis 'auth' tier here
+  if (pathname.startsWith('/api/auth/callback/credentials')) {
     return { tier: 'auth' };
+  }
+
+  // Other auth/order/upload/sensitive/ai routes run route-level Redis limiters; use zero-latency
+  // in-memory burst guard in proxy so each request incurs at most 1 Redis rate-limit round trip.
+  if (SENSITIVE_AUTH_PREFIXES.some((prefix) => pathname.startsWith(prefix))) {
+    return { tier: 'auth', skipRedis: true };
   }
 
   if (
@@ -77,17 +89,19 @@ function resolveApiRateLimit(
     return null;
   }
 
-  if (pathname.startsWith('/api/admin/upload') || pathname.startsWith('/api/users/profile/image')) {
-    return { tier: 'upload' };
+  if (
+    pathname.startsWith('/api/admin/upload') ||
+    pathname.startsWith('/api/users/profile/image') ||
+    pathname.startsWith('/api/admin/products/import-csv')
+  ) {
+    return { tier: 'upload', skipRedis: true };
   }
 
   if (
     method === 'POST' &&
-    (pathname.startsWith('/api/store/orders') ||
-      pathname.startsWith('/api/v1/orders') ||
-      pathname.startsWith('/api/payment/create-intent'))
+    (pathname.startsWith('/api/store/orders') || pathname.startsWith('/api/v1/orders'))
   ) {
-    return { tier: 'order' };
+    return { tier: 'order', skipRedis: true };
   }
 
   if (
@@ -95,11 +109,11 @@ function resolveApiRateLimit(
     pathname.startsWith('/api/store/coupons/validate') ||
     /^\/api\/(?:store\/)?products\/[^/]+\/reviews/.test(pathname)
   ) {
-    return { tier: 'sensitive' };
+    return { tier: 'sensitive', skipRedis: true };
   }
 
   if (pathname.startsWith('/api/chat') || pathname.startsWith('/api/ai/')) {
-    return { tier: 'ai' };
+    return { tier: 'ai', skipRedis: true };
   }
 
   if (method === 'GET' && PUBLIC_FAST_GET_PREFIXES.some((prefix) => pathname.startsWith(prefix))) {
@@ -134,8 +148,13 @@ export default async function middleware(req: NextRequest, event: NextFetchEvent
   const { pathname } = req.nextUrl;
   const ip = getClientIp(req);
 
-  // ── 0. Handle CORS preflight on API routes ──────────────────────────────────
-  if (req.method === "OPTIONS" && pathname.startsWith("/api/")) {
+  // ── 0. Handle CORS preflight on API routes (let MCP routes handle MCP-specific headers) ──
+  if (
+    req.method === "OPTIONS" &&
+    pathname.startsWith("/api/") &&
+    pathname !== "/api/mcp" &&
+    !pathname.startsWith("/api/mcp/")
+  ) {
     return handleCorsPreflight(req);
   }
 

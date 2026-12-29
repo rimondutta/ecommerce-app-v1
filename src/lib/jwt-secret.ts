@@ -21,6 +21,9 @@ export function getJwtSecret(): string {
   return secret;
 }
 
+export const RESET_JWT_ISSUER = 'toyhourse:password-reset';
+export const RESET_JWT_AUDIENCE = 'toyhourse:reset-password';
+
 export function getJwtSecretBytes(): Uint8Array {
   return new TextEncoder().encode(getJwtSecret());
 }

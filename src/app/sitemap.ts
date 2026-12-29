@@ -4,30 +4,34 @@ import Product from '@/models/Product';
 import BlogPost from '@/models/BlogPost';
 import Category from '@/models/Category';
 
+export const revalidate = 3600;
+
+const SITEMAP_URL_CAP = 49000;
+
 export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
-  // Use a more robust way to get the base URL
-  let baseUrl = process.env.NEXT_PUBLIC_SITE_URL || process.env.NEXTAUTH_URL || 'https://toyhourse.com';
-  
-  // Remove trailing slash if present to avoid double slashes in paths
-  baseUrl = baseUrl.replace(/\/$/, '');
+  const rawBaseUrl =
+    process.env.NEXT_PUBLIC_SITE_URL ||
+    process.env.NEXTAUTH_URL ||
+    'https://toyhourse.shop';
+  const baseUrl = rawBaseUrl.trim().replace(/\/+$/, '');
 
   const staticPages: MetadataRoute.Sitemap = [
     {
       url: baseUrl,
       lastModified: new Date(),
-      changeFrequency: 'daily' as const,
+      changeFrequency: 'daily',
       priority: 1,
     },
     {
       url: `${baseUrl}/products`,
       lastModified: new Date(),
-      changeFrequency: 'daily' as const,
+      changeFrequency: 'daily',
       priority: 0.9,
     },
     {
       url: `${baseUrl}/blogs`,
       lastModified: new Date(),
-      changeFrequency: 'weekly' as const,
+      changeFrequency: 'weekly',
       priority: 0.7,
     },
   ];
@@ -35,48 +39,70 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   try {
     await connectToDatabase();
 
-    // Fetch all published products
-    const products = await Product.find({ isPublished: true })
-      .select('slug updatedAt')
-      .lean();
-
-    // Fetch all published blog posts
-    const blogs = await BlogPost.find({ isPublished: true })
-      .select('slug updatedAt')
-      .lean();
+    const entries: MetadataRoute.Sitemap = [...staticPages];
+    const remainingBudget = () => Math.max(0, SITEMAP_URL_CAP - entries.length);
 
     // Fetch active categories
-    const categories = await Category.find({ isActive: true })
+    const categories = (await Category.find({ isActive: true })
       .select('slug updatedAt')
-      .lean();
+      .sort({ updatedAt: -1 })
+      .limit(Math.min(5000, remainingBudget()))
+      .lean()) as Array<{ slug?: string; updatedAt?: Date }>;
 
-    // Dynamic product pages
-    const productPages: MetadataRoute.Sitemap = products.map((product: { slug?: string; updatedAt?: string | Date }) => ({
-      url: `${baseUrl}/products/${product.slug}`,
-      lastModified: product.updatedAt || new Date(),
-      changeFrequency: 'weekly' as const,
-      priority: 0.8,
-    }));
+    for (const cat of categories) {
+      if (cat.slug) {
+        entries.push({
+          url: `${baseUrl}/products?category=${encodeURIComponent(cat.slug)}`,
+          lastModified: cat.updatedAt || new Date(),
+          changeFrequency: 'weekly',
+          priority: 0.7,
+        });
+      }
+    }
 
-    // Dynamic blog pages
-    const blogPages: MetadataRoute.Sitemap = blogs.map((blog: { slug?: string; updatedAt?: string | Date }) => ({
-      url: `${baseUrl}/blogs/${blog.slug}`,
-      lastModified: blog.updatedAt || new Date(),
-      changeFrequency: 'monthly' as const,
-      priority: 0.6,
-    }));
+    // Fetch published blog posts
+    const blogs = (await BlogPost.find({ isPublished: true })
+      .select('slug updatedAt')
+      .sort({ publishedAt: -1 })
+      .limit(Math.min(5000, remainingBudget()))
+      .lean()) as Array<{ slug?: string; updatedAt?: Date }>;
 
-    // Category filter pages - ensuring canonical-style URLs
-    const categoryPages: MetadataRoute.Sitemap = categories.map((cat: { slug?: string; updatedAt?: string | Date }) => ({
-      url: `${baseUrl}/products?category=${cat.slug}`,
-      lastModified: cat.updatedAt || new Date(),
-      changeFrequency: 'weekly' as const,
-      priority: 0.7,
-    }));
+    for (const blog of blogs) {
+      if (blog.slug) {
+        entries.push({
+          url: `${baseUrl}/blogs/${encodeURIComponent(blog.slug)}`,
+          lastModified: blog.updatedAt || new Date(),
+          changeFrequency: 'monthly',
+          priority: 0.6,
+        });
+      }
+    }
 
-    return [...staticPages, ...productPages, ...blogPages, ...categoryPages];
+    // Stream published products in bounded cursor batches up to protocol limit
+    if (remainingBudget() > 0) {
+      const productCursor = Product.find({ isPublished: true })
+        .select('slug updatedAt')
+        .sort({ updatedAt: -1 })
+        .limit(remainingBudget())
+        .lean()
+        .cursor({ batchSize: 500 });
+
+      for await (const doc of productCursor) {
+        const prod = doc as { slug?: string; updatedAt?: Date };
+        if (prod.slug) {
+          entries.push({
+            url: `${baseUrl}/products/${encodeURIComponent(prod.slug)}`,
+            lastModified: prod.updatedAt || new Date(),
+            changeFrequency: 'weekly',
+            priority: 0.8,
+          });
+        }
+      }
+    }
+
+    return entries;
   } catch (error) {
-    console.error("Failed to connect to database for sitemap generation:", error);
+    console.error('Failed to connect to database for sitemap generation:', error);
     return staticPages;
   }
 }
