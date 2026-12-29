@@ -24,8 +24,11 @@ test('MCP Gateway Protocol, Discovery Metadata, Rate Limiting, Injection & Error
       (tool) => tool.name
     );
     assert.ok(tools.includes('search_products'));
-    assert.ok(tools.includes('create_order'));
-    assert.ok(tools.includes('admin_sales_summary'));
+    assert.ok(tools.includes('track_order'));
+    // Unauthenticated callers MUST NEVER see admin tools or customer tools in tools/list
+    assert.equal(tools.includes('admin_sales_summary'), false);
+    assert.equal(tools.includes('get_low_stock_products'), false);
+    assert.equal(tools.includes('get_my_profile'), false);
 
     const prmModule = await import('@/app/.well-known/oauth-protected-resource/route');
     const prmRes = await prmModule.GET(

@@ -23,3 +23,4 @@ export async function GET(req: Request) {
 export async function OPTIONS() {
   return new NextResponse(null, { status: 204, headers: CORS_HEADERS });
 }
+

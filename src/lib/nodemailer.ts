@@ -302,3 +302,54 @@ export async function sendPasswordResetOtpEmail(
     return { success: false, error };
   }
 }
+
+export async function sendCustomerOtpEmail(opts: {
+  toEmail: string;
+  toName: string;
+  otp: string;
+  purpose: 'register' | 'login';
+}) {
+  const safeName = escapeHtml(opts.toName) || 'there';
+  const safeOtp = escapeHtml(opts.otp);
+  const isRegister = opts.purpose === 'register';
+  const heading = isRegister ? 'Verify Your Email Address' : 'Your Toy Hourse Sign-In Code';
+  const intro = isRegister
+    ? 'Complete your Toy Hourse customer registration using the verification code below:'
+    : 'Use this one-time sign-in code to authenticate your Toy Hourse shopping assistant session:';
+
+  const html = `
+    <div style="font-family: 'Helvetica Neue', Helvetica, Arial, sans-serif; max-width: 600px; margin: 0 auto; color: #333333; line-height: 1.6;">
+      <div style="padding: 36px 20px; text-align: center; background-color: #5428D8; color: #ffffff;">
+        <h1 style="margin: 0; text-transform: uppercase; letter-spacing: 4px; font-size: 22px;">TOY HOURSE</h1>
+        <p style="margin: 8px 0 0; font-size: 12px; opacity: 0.85; letter-spacing: 2px;">${isRegister ? 'ACCOUNT VERIFICATION' : 'CUSTOMER SIGN-IN'}</p>
+      </div>
+      <div style="padding: 36px 20px; background-color: #ffffff;">
+        <h2 style="font-size: 20px; font-weight: bold; margin-bottom: 16px; text-align: center;">${heading}</h2>
+        <p>Hi ${safeName},</p>
+        <p>${intro}</p>
+        <div style="margin: 30px 0; text-align: center;">
+          <div style="display: inline-block; background-color: #f3f4f6; border-radius: 14px; padding: 20px 42px;">
+            <span style="font-size: 42px; font-weight: 800; letter-spacing: 10px; color: #1a1a1a; font-family: monospace;">${safeOtp}</span>
+          </div>
+          <p style="margin-top: 14px; font-size: 13px; color: #6b7280;">This code expires in <strong>10 minutes</strong>.</p>
+        </div>
+        <p style="font-size: 13px; color: #6b7280;">If you did not request this code, you can safely ignore this email.</p>
+      </div>
+    </div>
+  `;
+
+  try {
+    const info = await transporter.sendMail({
+      from: DEFAULT_FROM,
+      to: opts.toEmail,
+      subject: isRegister
+        ? 'Verify your Toy Hourse customer account'
+        : 'Your Toy Hourse sign-in code',
+      html,
+    });
+    return { success: true, messageId: info.messageId };
+  } catch (error) {
+    console.error('[sendCustomerOtpEmail] failed:', error);
+    return { success: false, error };
+  }
+}

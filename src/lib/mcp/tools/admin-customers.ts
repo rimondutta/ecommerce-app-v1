@@ -30,7 +30,7 @@ export function registerAdminCustomerTools(server: McpServer): void {
     },
     async (args: z.infer<typeof AdminListCustomersInputSchema>, ctx: ServerContext) => {
       try {
-        requireAdminPrincipal(ctx);
+        requireAdminPrincipal(ctx, 'mcp:admin:customers');
         await enforceContextRateLimit(ctx, 'admin');
         return toToolSuccessResult(await adminListCustomersService(args));
       } catch (err) {
@@ -49,7 +49,7 @@ export function registerAdminCustomerTools(server: McpServer): void {
     },
     async (args: z.infer<typeof AdminSearchCustomersInputSchema>, ctx: ServerContext) => {
       try {
-        requireAdminPrincipal(ctx);
+        requireAdminPrincipal(ctx, 'mcp:admin:customers');
         await enforceContextRateLimit(ctx, 'admin');
         return toToolSuccessResult(await adminSearchCustomersService(args));
       } catch (err) {
@@ -68,7 +68,7 @@ export function registerAdminCustomerTools(server: McpServer): void {
     },
     async (args: z.infer<typeof AdminCustomerIdInputSchema>, ctx: ServerContext) => {
       try {
-        requireAdminPrincipal(ctx);
+        requireAdminPrincipal(ctx, 'mcp:admin:customers');
         await enforceContextRateLimit(ctx, 'admin');
         return toToolSuccessResult(await adminGetCustomerService(args));
       } catch (err) {
@@ -87,7 +87,7 @@ export function registerAdminCustomerTools(server: McpServer): void {
     },
     async (args: z.infer<typeof AdminCustomerOrdersInputSchema>, ctx: ServerContext) => {
       try {
-        requireAdminPrincipal(ctx);
+        requireAdminPrincipal(ctx, 'mcp:admin:customers');
         await enforceContextRateLimit(ctx, 'admin');
         return toToolSuccessResult(await adminGetCustomerOrdersService(args));
       } catch (err) {
@@ -106,7 +106,7 @@ export function registerAdminCustomerTools(server: McpServer): void {
     },
     async (_args: z.infer<typeof EmptyInputSchema>, ctx: ServerContext) => {
       try {
-        requireAdminPrincipal(ctx);
+        requireAdminPrincipal(ctx, 'mcp:admin:customers');
         await enforceContextRateLimit(ctx, 'admin');
         return toToolSuccessResult(await adminGetCustomerStatisticsService());
       } catch (err) {

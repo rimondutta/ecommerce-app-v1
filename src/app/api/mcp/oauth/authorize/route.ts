@@ -4,6 +4,7 @@ import * as z from 'zod/v4';
 import { authOptions } from '@/lib/auth';
 import connectToDatabase from '@/lib/db';
 import User from '@/models/User';
+import AuditLog from '@/models/AuditLog';
 import {
   createAuthorizationCode,
   getMcpIssuerUrl,
@@ -148,7 +149,42 @@ export async function POST(req: Request) {
     }
 
     const isPrivilegedUser = liveUser.role === 'admin' || liveUser.role === 'manager';
-    const allowAdminScope = Boolean(isPrivilegedUser && approveAdmin);
+    const requestedScopeTokens = (parsed.data.scope || '')
+      .trim()
+      .split(/\s+/)
+      .filter(Boolean);
+    const requestedAdminScope = approveAdmin || requestedScopeTokens.includes('mcp:admin');
+
+    // SECURITY: Explicitly reject customer accounts attempting to obtain admin scopes,
+    // even via modified OAuth POST payloads.
+    if (requestedAdminScope && !isPrivilegedUser) {
+      await AuditLog.create({
+        category: 'auth',
+        action: 'mcp_admin_privilege_escalation_attempt',
+        actorId: session.user.id,
+        actorRole: liveUser.role || 'customer',
+        targetType: 'OAuthAuthorization',
+        targetId: parsed.data.client_id,
+        newValue: {
+          approveAdmin,
+          requestedScope: parsed.data.scope || '',
+          ip,
+        },
+        reason: 'Customer attempted to request mcp:admin during OAuth authorization',
+        source: 'mcp_oauth',
+      }).catch(() => undefined);
+
+      return NextResponse.json(
+        {
+          error: 'invalid_scope',
+          error_description:
+            'Only existing verified ToyHourse administrators can receive mcp:admin access.',
+        },
+        { status: 403 }
+      );
+    }
+
+    const allowAdminScope = Boolean(isPrivilegedUser && requestedAdminScope);
     const requestedScopeInput = allowAdminScope
       ? `${parsed.data.scope || 'mcp:read mcp:cart mcp:orders'} mcp:admin`
       : parsed.data.scope;

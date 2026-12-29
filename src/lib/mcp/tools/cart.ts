@@ -11,6 +11,7 @@ import {
   addToCartService,
   updateCartItemService,
   removeFromCartService,
+  clearMyCartService,
 } from '@/lib/mcp/services/cart';
 import { toToolErrorResult, toToolSuccessResult } from '@/lib/mcp/errors';
 
@@ -116,6 +117,30 @@ export function registerCartTools(server: McpServer): void {
         return toToolSuccessResult(result);
       } catch (err) {
         return toToolErrorResult(err, 'remove_from_cart');
+      }
+    }
+  );
+
+  server.registerTool(
+    'clear_my_cart',
+    {
+      title: 'Clear My Shopping Cart',
+      description: 'Removes all items from the authenticated customer cart.',
+      inputSchema: EmptyInputSchema,
+      annotations: {
+        readOnlyHint: false,
+        destructiveHint: true,
+        idempotentHint: true,
+        openWorldHint: false,
+      },
+    },
+    async (_args: z.infer<typeof EmptyInputSchema>, ctx: ServerContext) => {
+      try {
+        const principal = requireCustomerPrincipal(ctx, 'mcp:cart');
+        await enforceContextRateLimit(ctx, 'write');
+        return toToolSuccessResult(await clearMyCartService(principal));
+      } catch (err) {
+        return toToolErrorResult(err, 'clear_my_cart');
       }
     }
   );

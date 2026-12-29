@@ -36,7 +36,7 @@ export function registerAdminInventoryTools(server: McpServer): void {
     },
     async (args: z.infer<typeof AdminProductIdInputSchema>, ctx: ServerContext) => {
       try {
-        requireAdminPrincipal(ctx);
+        requireAdminPrincipal(ctx, 'mcp:admin:inventory');
         await enforceContextRateLimit(ctx, 'admin');
         return toToolSuccessResult(await adminGetInventoryService(args));
       } catch (err) {
@@ -55,7 +55,7 @@ export function registerAdminInventoryTools(server: McpServer): void {
     },
     async (args: z.infer<typeof LowStockInputSchema>, ctx: ServerContext) => {
       try {
-        requireAdminPrincipal(ctx);
+        requireAdminPrincipal(ctx, 'mcp:admin:inventory');
         await enforceContextRateLimit(ctx, 'admin');
         return toToolSuccessResult(await getLowStockProductsService(args));
       } catch (err) {
@@ -74,7 +74,7 @@ export function registerAdminInventoryTools(server: McpServer): void {
     },
     async (args: z.infer<typeof AdminOutOfStockInputSchema>, ctx: ServerContext) => {
       try {
-        requireAdminPrincipal(ctx);
+        requireAdminPrincipal(ctx, 'mcp:admin:inventory');
         await enforceContextRateLimit(ctx, 'admin');
         return toToolSuccessResult(await adminGetOutOfStockProductsService(args));
       } catch (err) {
@@ -94,7 +94,7 @@ export function registerAdminInventoryTools(server: McpServer): void {
     },
     async (args: z.infer<typeof InventoryReportInputSchema>, ctx: ServerContext) => {
       try {
-        requireAdminPrincipal(ctx);
+        requireAdminPrincipal(ctx, 'mcp:admin:inventory');
         await enforceContextRateLimit(ctx, 'admin');
         return toToolSuccessResult(await adminInventoryReportService(args.threshold));
       } catch (err) {
@@ -114,7 +114,7 @@ export function registerAdminInventoryTools(server: McpServer): void {
     },
     async (args: z.infer<typeof AdminUpdateStockInputSchema>, ctx: ServerContext) => {
       try {
-        const principal = requireAdminPrincipal(ctx);
+        const principal = requireAdminPrincipal(ctx, 'mcp:admin:inventory');
         await enforceContextRateLimit(ctx, 'admin');
         return toToolSuccessResult(await adminUpdateStockService(principal, args));
       } catch (err) {
@@ -134,7 +134,7 @@ export function registerAdminInventoryTools(server: McpServer): void {
     },
     async (args: z.infer<typeof AdminAdjustInventoryInputSchema>, ctx: ServerContext) => {
       try {
-        const principal = requireAdminPrincipal(ctx);
+        const principal = requireAdminPrincipal(ctx, 'mcp:admin:inventory');
         await enforceContextRateLimit(ctx, 'admin');
         return toToolSuccessResult(await adminAdjustInventoryService(principal, args));
       } catch (err) {
@@ -154,7 +154,7 @@ export function registerAdminInventoryTools(server: McpServer): void {
     },
     async (args: z.infer<typeof AdminBulkUpdateStockInputSchema>, ctx: ServerContext) => {
       try {
-        const principal = requireAdminPrincipal(ctx);
+        const principal = requireAdminPrincipal(ctx, 'mcp:admin:inventory');
         await enforceContextRateLimit(ctx, 'admin');
         return toToolSuccessResult(await adminBulkUpdateStockService(principal, args));
       } catch (err) {

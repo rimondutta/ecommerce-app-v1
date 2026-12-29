@@ -33,6 +33,14 @@ const UserSchema = new mongoose.Schema(
       enum: ['admin', 'manager', 'customer'],
       default: 'customer',
     },
+    phone: {
+      type: String,
+      trim: true,
+    },
+    isVerified: {
+      type: Boolean,
+      default: true,
+    },
     image: {
       type: String,
     },

@@ -1,5 +1,6 @@
-import { McpServer, createMcpHandler } from '@modelcontextprotocol/server';
+import { McpServer, createMcpHandler, type AuthInfo } from '@modelcontextprotocol/server';
 import { logger } from '@/lib/logger';
+import type { McpPrincipal } from '@/lib/mcp/context';
 import { registerProductTools } from '@/lib/mcp/tools/products';
 import { registerCategoryTools } from '@/lib/mcp/tools/categories';
 import { registerInventoryTools } from '@/lib/mcp/tools/inventory';
@@ -45,14 +46,40 @@ export const PROTECTED_MCP_TOOLS = new Set<string>([
   'get_low_stock_products',
 ]);
 
+export function isAdminMcpTool(toolName: string): boolean {
+  return toolName.startsWith('admin_') || toolName === 'get_low_stock_products';
+}
+
 export function isProtectedMcpTool(toolName: string): boolean {
-  return toolName.startsWith('admin_') || PROTECTED_MCP_TOOLS.has(toolName);
+  return isAdminMcpTool(toolName) || PROTECTED_MCP_TOOLS.has(toolName);
 }
 
 /**
- * Constructs a fresh stateless McpServer instance with all ToyHourse tools, resources, and prompts.
+ * Returns true strictly when AuthInfo carries a server-verified DB admin/manager principal
+ * holding the `mcp:admin` scope.
  */
-export function createToyHourseMcpServer(): McpServer {
+export function isVerifiedAdminAuthInfo(authInfo?: AuthInfo): boolean {
+  const principal = authInfo?.extra?.principal as McpPrincipal | undefined;
+  if (!principal || !principal.userId || !principal.email) {
+    return false;
+  }
+  const isStaffRole = principal.role === 'admin' || principal.role === 'manager';
+  return isStaffRole && principal.scopes.includes('mcp:admin');
+}
+
+export function isVerifiedCustomerAuthInfo(authInfo?: AuthInfo): boolean {
+  const principal = authInfo?.extra?.principal as McpPrincipal | undefined;
+  return Boolean(principal?.userId && principal?.email);
+}
+
+/**
+ * Constructs a fresh stateless McpServer instance scoped cleanly to the verified caller's privileges.
+ * Admin tools are NEVER registered or exposed in `tools/list` to unauthenticated or customer-only sessions.
+ */
+export function createToyHourseMcpServer(authInfo?: AuthInfo): McpServer {
+  const allowAdminTools = isVerifiedAdminAuthInfo(authInfo);
+  const allowCustomerTools = isVerifiedCustomerAuthInfo(authInfo);
+
   const server = new McpServer(
     {
       name: MCP_SERVER_INFO.name,
@@ -60,25 +87,32 @@ export function createToyHourseMcpServer(): McpServer {
     },
     {
       instructions:
-        'ToyHourse E-Commerce MCP Server (https://toyhourse.shop). Use catalog tools for live prices and availability, store:// resources for official policies, and authenticated OAuth 2.1 tokens for customer or admin store management operations.',
+        'ToyHourse E-Commerce MCP Server (https://toyhourse.shop). Use catalog tools for live prices and availability, store:// resources for official policies, and authenticated OAuth 2.1 tokens for customer or admin operations.',
     }
   );
 
-  // Customer & Public Tools
+  // Public Catalog Tools (available to all sessions)
   registerProductTools(server);
   registerCategoryTools(server);
-  registerInventoryTools(server);
-  registerCustomerTools(server);
-  registerCartTools(server);
-  registerOrderTools(server);
+  registerInventoryTools(server, allowAdminTools);
 
-  // Admin Store Management Tools
-  registerAdminProductTools(server);
-  registerAdminImageTools(server);
-  registerAdminInventoryTools(server);
-  registerAdminOrderTools(server);
-  registerAdminCustomerTools(server);
-  registerAnalyticsTools(server);
+  // Order tools (`track_order` public; order preview/create/cancel only when authenticated)
+  registerOrderTools(server, allowCustomerTools);
+
+  if (allowCustomerTools) {
+    registerCustomerTools(server);
+    registerCartTools(server);
+  }
+
+  // Strictly Admin Tools: NEVER exposed to unauthenticated or customer-only sessions
+  if (allowAdminTools) {
+    registerAdminProductTools(server);
+    registerAdminImageTools(server);
+    registerAdminInventoryTools(server);
+    registerAdminOrderTools(server);
+    registerAdminCustomerTools(server);
+    registerAnalyticsTools(server);
+  }
 
   // Store Resources & Prompts
   registerStoreResources(server);
@@ -92,10 +126,10 @@ export function createToyHourseMcpServer(): McpServer {
 }
 
 /**
- * Stateless Streamable HTTP handler optimized for Vercel Serverless Functions.
+ * Stateless Streamable HTTP handler scoped per-request to `ctx.authInfo`.
  */
 export const toyHourseMcpHandler = createMcpHandler(
-  () => createToyHourseMcpServer(),
+  (ctx) => createToyHourseMcpServer(ctx?.authInfo),
   {
     legacy: 'stateless',
     responseMode: 'auto',

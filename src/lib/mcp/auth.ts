@@ -12,26 +12,22 @@ import User from '@/models/User';
 import { McpRevokedToken } from '@/models/McpOAuth';
 import { redis, hasRedis } from '@/lib/redis';
 import {
-  getEquivalentMcpOrigins,
+  getEquivalentMcpIssuers,
   getEquivalentMcpResourceUrls,
+  getLegacyDirectMcpSigningSecretBytes,
   getMcpResourceUrl,
   getMcpSigningSecretBytes,
   getProtectedResourceMetadataUrlForRequest,
   resolveCanonicalOrigin,
+  sanitizeScopesForServerTarget,
 } from '@/lib/mcp/oauth';
-import type { McpPrincipal, McpScope } from '@/lib/mcp/context';
+import type { McpPrincipal, McpScope, McpServerTarget } from '@/lib/mcp/context';
 
-const ALLOWED_SCOPE_SET = new Set<string>(['mcp:read', 'mcp:cart', 'mcp:orders', 'mcp:admin']);
-
-/**
- * Checks Redis & MongoDB to confirm neither the token's `jti` nor the user's tokens were revoked.
- */
 async function isTokenRevoked(
   jti: string,
   userId: string,
   issuedAtSec: number
 ): Promise<{ revoked: boolean; userRole?: string; userEmail?: string; userName?: string }> {
-  // Fast check in Redis if available
   if (hasRedis && redis) {
     try {
       const [jtiFlag, userRevokedBeforeRaw] = await Promise.all([
@@ -65,11 +61,7 @@ async function isTokenRevoked(
     } | null>,
   ]);
 
-  if (revokedDoc) {
-    return { revoked: true };
-  }
-
-  if (!userDoc || !userDoc.email) {
+  if (revokedDoc || !userDoc || !userDoc.email) {
     return { revoked: true };
   }
 
@@ -89,21 +81,37 @@ async function isTokenRevoked(
 }
 
 /**
- * Builds an RFC 8707 / RFC 9728 compliant OAuthTokenVerifier using JOSE + MongoDB RBAC lookup.
+ * Builds an RFC 8707 / RFC 9728 OAuthTokenVerifier strictly isolated per serverTarget (`admin` | `customer` | `legacy`).
  */
-export function createMcpTokenVerifier(origin: string): OAuthTokenVerifier {
-  const allowedIssuers = getEquivalentMcpOrigins(origin);
-  const allowedAudiences = getEquivalentMcpResourceUrls(origin);
+export function createMcpTokenVerifier(
+  origin: string,
+  serverTarget: McpServerTarget = 'legacy'
+): OAuthTokenVerifier {
+  const allowedIssuers = getEquivalentMcpIssuers(origin, serverTarget);
+  const allowedAudiences = getEquivalentMcpResourceUrls(origin, serverTarget);
+  const signingKey =
+    serverTarget === 'legacy'
+      ? getLegacyDirectMcpSigningSecretBytes()
+      : getMcpSigningSecretBytes(serverTarget);
 
   return {
     async verifyAccessToken(token: string): Promise<AuthInfo> {
       try {
-        const { payload } = await jwtVerify(token, getMcpSigningSecretBytes(), {
+        const { payload } = await jwtVerify(token, signingKey, {
           issuer: allowedIssuers.length === 1 ? allowedIssuers[0] : allowedIssuers,
           audience: allowedAudiences.length === 1 ? allowedAudiences[0] : allowedAudiences,
           algorithms: ['HS256'],
           clockTolerance: 5,
         });
+
+        // Strict target binding prevents token confusion across Admin MCP and Customer MCP
+        if (
+          payload.server_target &&
+          payload.server_target !== serverTarget &&
+          !(serverTarget === 'legacy' && payload.server_target === 'legacy')
+        ) {
+          throw new OAuthError(OAuthErrorCode.InvalidToken, 'Token audience does not match this MCP server');
+        }
 
         const sub = typeof payload.sub === 'string' ? payload.sub : '';
         const jti = typeof payload.jti === 'string' ? payload.jti : '';
@@ -111,16 +119,16 @@ export function createMcpTokenVerifier(origin: string): OAuthTokenVerifier {
         const exp = typeof payload.exp === 'number' ? payload.exp : undefined;
         const clientId = typeof payload.client_id === 'string' ? payload.client_id : 'unknown';
         const authMethod =
-          payload.auth_method === 'admin_session_token' ? 'admin_session_token' : 'oauth_jwt';
+          payload.auth_method === 'admin_session_token'
+            ? 'admin_session_token'
+            : payload.auth_method === 'customer_otp_token'
+            ? 'customer_otp_token'
+            : 'oauth_jwt';
 
         if (!sub || !mongoose.Types.ObjectId.isValid(sub) || !jti || !exp || !iat) {
           throw new OAuthError(OAuthErrorCode.InvalidToken, 'Token missing required security claims');
         }
 
-        const rawScopes = typeof payload.scope === 'string' ? payload.scope.split(/\s+/) : [];
-        let scopes = rawScopes.filter((s) => ALLOWED_SCOPE_SET.has(s)) as McpScope[];
-
-        // Check revocation & live DB user role (prevents stale/escalated privileges)
         const dbCheck = await isTokenRevoked(jti, sub, iat);
         if (dbCheck.revoked || !dbCheck.userEmail) {
           throw new OAuthError(OAuthErrorCode.InvalidToken, 'Token has been revoked or user is invalid');
@@ -131,19 +139,30 @@ export function createMcpTokenVerifier(origin: string): OAuthTokenVerifier {
             ? dbCheck.userRole
             : 'customer';
 
-        // Strip admin scope unless verified against live MongoDB role (`admin` or `manager`)
-        if (liveRole === 'customer') {
-          scopes = scopes.filter((s) => s !== 'mcp:admin');
+        // Admin MCP server strictly rejects non-admin accounts
+        if (serverTarget === 'admin' && liveRole === 'customer') {
+          throw new OAuthError(
+            OAuthErrorCode.InsufficientScope,
+            'Administrator account privileges are required for Admin MCP.'
+          );
         }
+
+        const rawScopeStr = typeof payload.scope === 'string' ? payload.scope : '';
+        const scopes: McpScope[] = sanitizeScopesForServerTarget(
+          rawScopeStr,
+          serverTarget,
+          serverTarget === 'customer' ? false : liveRole === 'admin' || liveRole === 'manager'
+        );
 
         const principal: McpPrincipal = {
           userId: sub,
           email: dbCheck.userEmail,
           name: dbCheck.userName,
-          role: liveRole,
+          role: serverTarget === 'customer' ? 'customer' : liveRole,
           scopes,
           clientId,
           tokenJti: jti,
+          serverTarget,
           authMethod,
         };
 
@@ -152,7 +171,7 @@ export function createMcpTokenVerifier(origin: string): OAuthTokenVerifier {
           clientId,
           scopes,
           expiresAt: exp,
-          resource: getMcpResourceUrl(origin),
+          resource: getMcpResourceUrl(origin, serverTarget),
           extra: {
             principal,
           },
@@ -168,18 +187,21 @@ export function createMcpTokenVerifier(origin: string): OAuthTokenVerifier {
 }
 
 /**
- * Verifies an HTTP `Authorization: Bearer ...` header against our MCP OAuth Resource Server rules.
+ * Verifies an HTTP `Authorization: Bearer ...` header against the specific MCP server target.
  */
-export async function authenticateMcpHttpRequest(req: Request): Promise<AuthInfo | undefined> {
+export async function authenticateMcpHttpRequest(
+  req: Request,
+  serverTarget: McpServerTarget = 'legacy'
+): Promise<AuthInfo | undefined> {
   const authHeader = req.headers.get('authorization');
   if (!authHeader) {
     return undefined;
   }
 
   const origin = resolveCanonicalOrigin(req);
-  const resourceMetadataUrl = getProtectedResourceMetadataUrlForRequest(req);
-  const expectedResource = getMcpResourceUrl(origin);
-  const verifier = createMcpTokenVerifier(origin);
+  const resourceMetadataUrl = getProtectedResourceMetadataUrlForRequest(req, serverTarget);
+  const expectedResource = getMcpResourceUrl(origin, serverTarget);
+  const verifier = createMcpTokenVerifier(origin, serverTarget);
 
   return await verifyBearerToken(authHeader, {
     verifier,

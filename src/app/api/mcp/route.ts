@@ -10,7 +10,9 @@ import { getProtectedResourceMetadataUrlForRequest } from '@/lib/mcp/oauth';
 import { checkMcpRateLimit } from '@/lib/mcp/rate-limit';
 import {
   MCP_MAX_REQUEST_BODY_BYTES,
+  isAdminMcpTool,
   isProtectedMcpTool,
+  isVerifiedAdminAuthInfo,
   toyHourseMcpHandler,
 } from '@/lib/mcp/server';
 import { getClientIp } from '@/lib/ratelimit';
@@ -172,10 +174,10 @@ async function handleMcpRequest(request: Request): Promise<Response> {
       body: rawText,
     });
 
-    // If an unauthenticated HTTP client calls a protected tool, return OAuth 2.1 Bearer challenge
-    if (!authInfo) {
-      const calledTool = extractCalledToolName(parsedBody);
-      if (calledTool && isProtectedMcpTool(calledTool)) {
+    // Enforce HTTP gateway authorization before dispatch
+    const calledTool = extractCalledToolName(parsedBody);
+    if (calledTool) {
+      if (!authInfo && isProtectedMcpTool(calledTool)) {
         const challenge = bearerAuthChallengeResponse(
           new OAuthError(
             OAuthErrorCode.InvalidToken,
@@ -184,6 +186,43 @@ async function handleMcpRequest(request: Request): Promise<Response> {
           { resourceMetadataUrl }
         );
         return finalizeResponse(challenge, rl);
+      }
+
+      if (authInfo && isAdminMcpTool(calledTool) && !isVerifiedAdminAuthInfo(authInfo)) {
+        const principal = authInfo.extra?.principal as { userId?: string; role?: string } | undefined;
+        logger.security('[MCP Gateway] Denied customer attempt to invoke admin tool', {
+          toolName: calledTool,
+          userId: principal?.userId,
+          role: principal?.role,
+          ip,
+        });
+        const reqId =
+          parsedBody && typeof parsedBody === 'object' && 'id' in parsedBody
+            ? (parsedBody as { id: unknown }).id
+            : null;
+        return finalizeResponse(
+          NextResponse.json(
+            {
+              jsonrpc: '2.0',
+              id: reqId,
+              result: {
+                isError: true,
+                content: [
+                  {
+                    type: 'text',
+                    text: JSON.stringify({
+                      error: true,
+                      code: 'FORBIDDEN',
+                      message: 'Administrator privileges (mcp:admin) are required for this tool.',
+                    }),
+                  },
+                ],
+              },
+            },
+            { status: 403 }
+          ),
+          rl
+        );
       }
     }
   }

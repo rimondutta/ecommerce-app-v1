@@ -639,6 +639,7 @@ export const store = {
   oauthCodes: new InMemoryCollection('mcpoauthcodes'),
   oauthRefreshTokens: new InMemoryCollection('mcpoauthrefreshtokens'),
   revokedTokens: new InMemoryCollection('mcprevokedtokens'),
+  otpChallenges: new InMemoryCollection('customerotpchallenges'),
 };
 
 function bindModel(model, col) {
@@ -702,6 +703,7 @@ export async function setupMcpTestEnv() {
     bindModel(McpOAuthMod.McpOAuthCode, store.oauthCodes);
     bindModel(McpOAuthMod.McpOAuthRefreshToken, store.oauthRefreshTokens);
     bindModel(McpOAuthMod.McpRevokedToken, store.revokedTokens);
+    bindModel(McpOAuthMod.CustomerOtpChallenge, store.otpChallenges);
     initialized = true;
   }
 
@@ -963,7 +965,8 @@ export async function issueTestToken(opts) {
     email: opts.email,
     role: opts.role,
     scopes: opts.scopes,
-    clientId: 'test-client',
+    clientId: opts.clientId || 'test-client',
+    serverTarget: opts.serverTarget ?? 'legacy',
     authMethod: opts.authMethod ?? (opts.role === 'admin' ? 'admin_session_token' : 'oauth_jwt'),
     ttlSeconds: opts.expiresInSeconds ?? 900,
   });
@@ -971,14 +974,24 @@ export async function issueTestToken(opts) {
 }
 
 /**
- * Invokes the live MCP HTTP POST handler cleanly without external sockets.
+ * Invokes a target MCP HTTP POST endpoint (`/api/mcp/admin`, `/api/mcp/customer`, or `/api/mcp`).
+ * @param {'admin' | 'customer' | 'legacy'} target
  * @param {string} method
  * @param {Record<string, unknown>} [params]
  * @param {string} [token]
  * @returns {Promise<{ status: number; headers: Headers; body: Record<string, unknown> }>}
  */
-export async function callMcpHttp(method, params = {}, token) {
-  const { POST } = await import('@/app/api/mcp/route');
+export async function callTargetMcpHttp(target, method, params = {}, token) {
+  const mod =
+    target === 'admin'
+      ? await import('@/app/api/mcp/admin/route')
+      : target === 'customer'
+      ? await import('@/app/api/mcp/customer/route')
+      : await import('@/app/api/mcp/route');
+
+  const routePath =
+    target === 'admin' ? '/api/mcp/admin' : target === 'customer' ? '/api/mcp/customer' : '/api/mcp';
+
   const headers = {
     'content-type': 'application/json',
     accept: 'application/json, text/event-stream',
@@ -989,7 +1002,7 @@ export async function callMcpHttp(method, params = {}, token) {
     headers.authorization = `Bearer ${token}`;
   }
 
-  const req = new Request('https://toyhourse.shop/api/mcp', {
+  const req = new Request(`https://toyhourse.shop${routePath}`, {
     method: 'POST',
     headers,
     body: JSON.stringify({
@@ -1000,7 +1013,7 @@ export async function callMcpHttp(method, params = {}, token) {
     }),
   });
 
-  const res = await POST(req);
+  const res = await mod.POST(req);
   const contentType = res.headers.get('content-type') || '';
   const text = await res.text();
 
@@ -1019,6 +1032,52 @@ export async function callMcpHttp(method, params = {}, token) {
   }
 
   return { status: res.status, headers: res.headers, body: parsed };
+}
+
+/**
+ * Invokes a tool on a specific MCP target server and extracts parsed JSON payload.
+ * @param {'admin' | 'customer' | 'legacy'} target
+ * @param {string} toolName
+ * @param {Record<string, unknown>} args
+ * @param {string} [token]
+ * @returns {Promise<{ httpStatus: number; isError: boolean; data: Record<string, unknown> }>}
+ */
+export async function callTargetToolViaMcp(target, toolName, args, token) {
+  const res = await callTargetMcpHttp(target, 'tools/call', { name: toolName, arguments: args }, token);
+  const result = /** @type {{ isError?: boolean; content?: Array<{ type: string; text?: string }>; structuredContent?: Record<string, unknown> }} */ (
+    res.body.result || {}
+  );
+
+  /** @type {Record<string, unknown>} */
+  let data = {};
+  if (result.structuredContent) {
+    data = result.structuredContent;
+  } else if (result.content?.[0]?.text) {
+    try {
+      data = JSON.parse(result.content[0].text);
+    } catch {
+      data = { rawText: result.content[0].text };
+    }
+  } else if (res.body.error) {
+    data = /** @type {Record<string, unknown>} */ (res.body.error);
+  }
+
+  return {
+    httpStatus: res.status,
+    isError: Boolean(result.isError || res.status >= 400 || res.body.error),
+    data,
+  };
+}
+
+/**
+ * Invokes the legacy `/api/mcp` HTTP POST handler cleanly without external sockets.
+ * @param {string} method
+ * @param {Record<string, unknown>} [params]
+ * @param {string} [token]
+ * @returns {Promise<{ status: number; headers: Headers; body: Record<string, unknown> }>}
+ */
+export async function callMcpHttp(method, params = {}, token) {
+  return callTargetMcpHttp('legacy', method, params, token);
 }
 
 /**

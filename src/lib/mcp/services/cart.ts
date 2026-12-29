@@ -290,3 +290,10 @@ export async function removeFromCartService(
   return getMyCartService(principal);
 }
 
+export async function clearMyCartService(principal: McpPrincipal) {
+  await dbConnect();
+  const userObjectId = new mongoose.Types.ObjectId(principal.userId);
+  await Cart.updateOne({ user: userObjectId }, { $set: { items: [] } });
+  return getMyCartService(principal);
+}
+

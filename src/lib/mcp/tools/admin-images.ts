@@ -36,7 +36,7 @@ export function registerAdminImageTools(server: McpServer): void {
     },
     async (args: z.infer<typeof AdminCreateImageUploadInputSchema>, ctx: ServerContext) => {
       try {
-        const principal = requireAdminPrincipal(ctx);
+        const principal = requireAdminPrincipal(ctx, 'mcp:admin:products');
         await enforceContextRateLimit(ctx, 'admin');
         const result = await adminCreateImageUploadService(principal, args);
         return toToolSuccessResult(result);
@@ -62,7 +62,7 @@ export function registerAdminImageTools(server: McpServer): void {
     },
     async (args: z.infer<typeof AdminUploadProductImageInputSchema>, ctx: ServerContext) => {
       try {
-        const principal = requireAdminPrincipal(ctx);
+        const principal = requireAdminPrincipal(ctx, 'mcp:admin:products');
         await enforceContextRateLimit(ctx, 'admin');
         const result = await adminUploadProductImageService(principal, args);
         return toToolSuccessResult(result);
@@ -88,7 +88,7 @@ export function registerAdminImageTools(server: McpServer): void {
     },
     async (args: z.infer<typeof AdminAttachProductImagesInputSchema>, ctx: ServerContext) => {
       try {
-        const principal = requireAdminPrincipal(ctx);
+        const principal = requireAdminPrincipal(ctx, 'mcp:admin:products');
         await enforceContextRateLimit(ctx, 'admin');
         const result = await adminAttachProductImagesService(principal, args);
         return toToolSuccessResult(result);
@@ -114,7 +114,7 @@ export function registerAdminImageTools(server: McpServer): void {
     },
     async (args: z.infer<typeof AdminReplaceProductImageInputSchema>, ctx: ServerContext) => {
       try {
-        const principal = requireAdminPrincipal(ctx);
+        const principal = requireAdminPrincipal(ctx, 'mcp:admin:products');
         await enforceContextRateLimit(ctx, 'admin');
         const result = await adminReplaceProductImageService(principal, args);
         return toToolSuccessResult(result);
@@ -140,7 +140,7 @@ export function registerAdminImageTools(server: McpServer): void {
     },
     async (args: z.infer<typeof AdminRemoveProductImageInputSchema>, ctx: ServerContext) => {
       try {
-        const principal = requireAdminPrincipal(ctx);
+        const principal = requireAdminPrincipal(ctx, 'mcp:admin:products');
         await enforceContextRateLimit(ctx, 'admin');
         const result = await adminRemoveProductImageService(principal, args);
         return toToolSuccessResult(result);
@@ -165,7 +165,7 @@ export function registerAdminImageTools(server: McpServer): void {
     },
     async (args: z.infer<typeof AdminProductIdInputSchema>, ctx: ServerContext) => {
       try {
-        requireAdminPrincipal(ctx);
+        requireAdminPrincipal(ctx, 'mcp:admin:products');
         await enforceContextRateLimit(ctx, 'admin');
         const result = await adminGetProductImagesService(args);
         return toToolSuccessResult(result);

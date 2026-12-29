@@ -136,6 +136,15 @@ function McpAuthorizeContent() {
               </ul>
             </div>
 
+            {!isStaffUser && clientRequestedAdmin && (
+              <div className="flex items-start gap-2.5 text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-2xl p-3">
+                <ShieldAlert className="w-4 h-4 shrink-0 mt-0.5 text-amber-600" />
+                <span>
+                  Admin store management access (<code>mcp:admin</code>) is restricted to existing verified ToyHourse administrators and cannot be granted to customer accounts.
+                </span>
+              </div>
+            )}
+
             {isStaffUser && (
               <label className="flex items-start gap-2.5 p-3.5 rounded-2xl bg-purple-50 border border-purple-200 cursor-pointer">
                 <input

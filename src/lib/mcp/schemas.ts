@@ -170,6 +170,10 @@ export const CreateOrderInputSchema = z.object({
     .min(8)
     .max(128)
     .regex(/^[a-zA-Z0-9_.:-]+$/, 'idempotencyKey may only contain alphanumeric, underscore, dot, colon, or hyphen characters.'),
+  confirmOrder: z
+    .boolean()
+    .default(false)
+    .describe('Explicit customer confirmation MUST be true after reviewing preview_order summary'),
   useCart: z.boolean().default(false).describe('If true, creates the order from the authenticated user cart'),
   items: z
     .array(
@@ -191,9 +195,83 @@ export const CreateOrderInputSchema = z.object({
     country: SafeTextSchema(60).default('Bangladesh'),
   }),
   shippingZone: z.enum(['inside_dhaka', 'outside_dhaka']).default('inside_dhaka'),
-  paymentMethod: z.enum(['cod', 'card', 'bkash']).default('cod'),
+  paymentMethod: z.enum(['cod', 'bkash']).default('cod'),
   couponCode: SafeTextSchema(40).optional(),
   notes: SafeTextSchema(500).optional(),
+});
+
+export const PreviewOrderInputSchema = z.object({
+  useCart: z.boolean().default(false),
+  items: z
+    .array(
+      z.object({
+        productId: ObjectIdStringSchema,
+        variantId: ObjectIdStringSchema.optional(),
+        quantity: z.number().int().min(1).max(20),
+        variantOptions: z.record(z.string().max(50), z.string().max(80)).optional(),
+      })
+    )
+    .max(30)
+    .optional(),
+  shippingAddress: z
+    .object({
+      name: SafeTextSchema(100).optional(),
+      phone: BDPhoneSchema.optional(),
+      addressLine1: SafeTextSchema(250).optional(),
+      city: SafeTextSchema(80).optional(),
+      postcode: SafeTextSchema(20).optional(),
+      country: SafeTextSchema(60).default('Bangladesh'),
+    })
+    .optional(),
+  shippingZone: z.enum(['inside_dhaka', 'outside_dhaka']).default('inside_dhaka'),
+  paymentMethod: z.enum(['cod', 'bkash']).default('cod'),
+  couponCode: SafeTextSchema(40).optional(),
+});
+
+// ── Customer Self-Registration, Verification, Auth & Profile Schemas ──
+export const CustomerEmailSchema = z
+  .string()
+  .trim()
+  .toLowerCase()
+  .email('Valid email address is required.')
+  .max(254);
+
+export const CustomerOtpSchema = z
+  .string()
+  .trim()
+  .regex(/^\d{6}$/, 'Verification code must be a 6-digit number.');
+
+export const StartCustomerRegistrationInputSchema = z.object({
+  name: SafeTextSchema(100, 2),
+  email: CustomerEmailSchema,
+  password: z.string().min(8, 'Password must be at least 8 characters.').max(128),
+  phone: BDPhoneSchema.optional(),
+});
+
+export const VerifyCustomerRegistrationInputSchema = z.object({
+  email: CustomerEmailSchema,
+  otp: CustomerOtpSchema,
+});
+
+export const CustomerEmailOnlyInputSchema = z.object({
+  email: CustomerEmailSchema,
+});
+
+export const StartCustomerLoginInputSchema = z.object({
+  email: CustomerEmailSchema,
+  password: z.string().min(1).max(128).optional(),
+  mode: z.enum(['password', 'otp']).optional(),
+});
+
+export const VerifyCustomerLoginInputSchema = z.object({
+  email: CustomerEmailSchema,
+  otp: CustomerOtpSchema,
+});
+
+export const UpdateMyProfileInputSchema = z.object({
+  name: SafeTextSchema(100, 2).optional(),
+  phone: BDPhoneSchema.optional(),
+  image: z.string().url().max(500).optional(),
 });
 
 export const TrackOrderInputSchema = z.object({

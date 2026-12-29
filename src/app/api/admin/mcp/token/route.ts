@@ -5,7 +5,7 @@ import { authOptions } from '@/lib/auth';
 import connectToDatabase from '@/lib/db';
 import User from '@/models/User';
 import AuditLog from '@/models/AuditLog';
-import { ALL_MCP_SCOPES, type McpScope } from '@/lib/mcp/context';
+import { ADMIN_MCP_SCOPES, type McpScope } from '@/lib/mcp/context';
 import {
   issueMcpAccessToken,
   resolveCanonicalOrigin,
@@ -16,14 +16,26 @@ export const dynamic = 'force-dynamic';
 
 const MintAdminTokenSchema = z.object({
   ttlSeconds: z.number().int().min(60).max(900).default(900),
-  scopes: z.array(z.enum(['mcp:read', 'mcp:cart', 'mcp:orders', 'mcp:admin'])).optional(),
+  scopes: z
+    .array(
+      z.enum([
+        'mcp:admin',
+        'mcp:admin:products',
+        'mcp:admin:orders',
+        'mcp:admin:inventory',
+        'mcp:admin:customers',
+        'mcp:admin:analytics',
+      ])
+    )
+    .optional(),
   clientName: z.string().trim().min(1).max(80).default('admin-console'),
+  serverTarget: z.enum(['admin', 'legacy']).optional().default('admin'),
 });
 
 /**
  * POST /api/admin/mcp/token
  * Admin-only endpoint (guarded by NextAuth admin/manager session).
- * Public OAuth flows NEVER issue `mcp:admin`; admin tokens are minted exclusively here.
+ * Mints scoped Admin MCP Bearer tokens exclusively for existing verified administrators.
  */
 export async function POST(req: Request) {
   try {
@@ -52,7 +64,7 @@ export async function POST(req: Request) {
     const origin = resolveCanonicalOrigin(req);
     const requestedScopes: McpScope[] = parsed.data.scopes?.length
       ? parsed.data.scopes
-      : [...ALL_MCP_SCOPES];
+      : [...ADMIN_MCP_SCOPES];
 
     const issued = await issueMcpAccessToken({
       userId: user._id.toString(),
@@ -61,6 +73,7 @@ export async function POST(req: Request) {
       scopes: requestedScopes,
       clientId: `admin:${parsed.data.clientName}`,
       origin,
+      serverTarget: parsed.data.serverTarget,
       authMethod: 'admin_session_token',
       ttlSeconds: parsed.data.ttlSeconds,
     });
@@ -95,6 +108,7 @@ export async function POST(req: Request) {
 /**
  * DELETE /api/admin/mcp/token
  * Revokes all active MCP tokens for the target user (or self).
+ * Revalidates live DB admin/manager role on every call.
  */
 export async function DELETE(req: Request) {
   try {
@@ -103,8 +117,24 @@ export async function DELETE(req: Request) {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     }
 
+    await connectToDatabase();
+    const actor = (await User.findById(session.user.id).select('role').lean()) as {
+      role?: string;
+    } | null;
+
+    if (!actor || !['admin', 'manager'].includes(actor.role || '')) {
+      return NextResponse.json({ error: 'Forbidden: Active admin role required' }, { status: 403 });
+    }
+
     const { searchParams } = new URL(req.url);
     const targetUserId = searchParams.get('userId') || session.user.id;
+    if (targetUserId !== session.user.id && actor.role !== 'admin') {
+      return NextResponse.json(
+        { error: 'Forbidden: Only administrators can revoke another user account' },
+        { status: 403 }
+      );
+    }
+
     await revokeAllUserMcpTokens(targetUserId, session.user.id);
 
     return NextResponse.json({ success: true, revokedUserId: targetUserId });

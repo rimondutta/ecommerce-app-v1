@@ -24,7 +24,17 @@ test('MCP Order Creation, Idempotency, Tracking, and Safe Cancellation', async (
       },
       shippingZone: 'inside_dhaka',
       paymentMethod: 'cod',
+      confirmOrder: true,
     };
+
+    // Calling create_order without confirmOrder=true must require explicit confirmation
+    const unconfirmed = await callToolViaMcp(
+      'create_order',
+      { ...orderArgs, confirmOrder: false },
+      rahimToken.token
+    );
+    assert.equal(unconfirmed.isError, true);
+    assert.equal(unconfirmed.data.code, 'CONFIRMATION_REQUIRED');
 
     const created = await callToolViaMcp('create_order', orderArgs, rahimToken.token);
     assert.equal(created.isError, false);
@@ -77,7 +87,8 @@ test('MCP Order Creation, Idempotency, Tracking, and Safe Cancellation', async (
           city: 'Chattogram',
         },
         shippingZone: 'inside_dhaka',
-        paymentMethod: 'card',
+        paymentMethod: 'bkash',
+        confirmOrder: true,
       },
       token.token
     );

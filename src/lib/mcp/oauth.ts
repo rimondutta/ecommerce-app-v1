@@ -25,10 +25,16 @@ import {
 } from '@/models/McpOAuth';
 import User from '@/models/User';
 import AuditLog from '@/models/AuditLog';
-import { ALL_MCP_SCOPES, CUSTOMER_SCOPES, type McpScope } from '@/lib/mcp/context';
+import {
+  ADMIN_MCP_SCOPES,
+  ALL_MCP_SCOPES,
+  CUSTOMER_MCP_SCOPES,
+  type McpScope,
+  type McpServerTarget,
+} from '@/lib/mcp/context';
 import { cleanEnv } from '@/lib/env';
 
-const ACCESS_TOKEN_TTL_SECONDS = 15 * 60; // 15 minutes
+const ACCESS_TOKEN_TTL_SECONDS = 15 * 60;
 const ADMIN_TOKEN_TTL_SECONDS = 15 * 60;
 const AUTH_CODE_TTL_MS = 5 * 60 * 1000;
 const REFRESH_TOKEN_TTL_MS = 7 * 24 * 60 * 60 * 1000;
@@ -50,6 +56,7 @@ export interface ResolvedOAuthClient {
   jwksUri?: string;
   jwks?: JSONWebKeySet;
   isCimd: boolean;
+  serverTarget?: McpServerTarget;
 }
 
 export interface ExtendedOAuthMetadata extends OAuthMetadata {
@@ -58,15 +65,47 @@ export interface ExtendedOAuthMetadata extends OAuthMetadata {
   token_endpoint_auth_signing_alg_values_supported?: string[];
 }
 
-// Lightweight per-isolate CIMD/JWKS cache respecting HTTP max-age
 const cimdMemoryCache = new Map<string, { value: ResolvedOAuthClient; expiresAt: number }>();
 const jwksMemoryCache = new Map<string, { value: JSONWebKeySet; expiresAt: number }>();
 
 /**
- * Derives a dedicated 256-bit HMAC key specifically for MCP tokens using HKDF-SHA256
- * when `MCP_JWT_SECRET` is not configured separately. Keeps NextAuth/mobile JWT secrets isolated.
+ * Derives an isolated 256-bit HMAC key per MCP server target (HKDF domain separation between Admin, Customer & Legacy).
  */
-export function getMcpSigningSecretBytes(): Uint8Array {
+export function getMcpSigningSecretBytes(serverTarget: McpServerTarget = 'legacy'): Uint8Array {
+  if (serverTarget === 'legacy') {
+    return getLegacyDirectMcpSigningSecretBytes();
+  }
+
+  const targetSpecific =
+    serverTarget === 'admin'
+      ? cleanEnv(process.env.MCP_ADMIN_JWT_SECRET)
+      : cleanEnv(process.env.MCP_CUSTOMER_JWT_SECRET);
+
+  const dedicated = targetSpecific || cleanEnv(process.env.MCP_JWT_SECRET);
+  if (dedicated && dedicated.length < 32) {
+    throw new Error('MCP JWT secret must be at least 32 characters long.');
+  }
+
+  const baseSecret = dedicated || getJwtSecret();
+  const info =
+    serverTarget === 'admin'
+      ? 'toyhourse-mcp-admin-jwt-key-v1'
+      : 'toyhourse-mcp-customer-jwt-key-v1';
+
+  const derived = crypto.hkdfSync(
+    'sha256',
+    Buffer.from(baseSecret, 'utf8'),
+    Buffer.from(`toyhourse-mcp-oauth-salt-${serverTarget}-v1`, 'utf8'),
+    Buffer.from(info, 'utf8'),
+    32
+  );
+  return new Uint8Array(derived);
+}
+
+/**
+ * Checks raw secret for legacy `/api/mcp` compatibility when `MCP_JWT_SECRET` was used directly without per-target HKDF.
+ */
+export function getLegacyDirectMcpSigningSecretBytes(): Uint8Array {
   const dedicated = cleanEnv(process.env.MCP_JWT_SECRET);
   if (dedicated) {
     if (dedicated.length < 32) {
@@ -74,11 +113,9 @@ export function getMcpSigningSecretBytes(): Uint8Array {
     }
     return new TextEncoder().encode(dedicated);
   }
-
-  const baseSecret = getJwtSecret();
   const derived = crypto.hkdfSync(
     'sha256',
-    Buffer.from(baseSecret, 'utf8'),
+    Buffer.from(getJwtSecret(), 'utf8'),
     Buffer.from('toyhourse-mcp-oauth-salt-v1', 'utf8'),
     Buffer.from('toyhourse-mcp-jwt-signing-key', 'utf8'),
     32
@@ -86,10 +123,6 @@ export function getMcpSigningSecretBytes(): Uint8Array {
   return new Uint8Array(derived);
 }
 
-/**
- * Determines whether an incoming host header belongs to a trusted deployment domain.
- * Prevents Host-header poisoning while ensuring www vs apex vs preview hosts match RFC 9728/8414.
- */
 function isTrustedRequestHost(rawHost: string): boolean {
   const hostname = rawHost.split(':')[0].toLowerCase();
   if (
@@ -134,11 +167,6 @@ function isTrustedRequestHost(rawHost: string): boolean {
   return false;
 }
 
-/**
- * Resolves canonical origin URL matching the exact trusted host the HTTP request arrived on.
- * Crucial on Vercel when `toyhourse.shop` 308-redirects to `www.toyhourse.shop` or when
- * `NEXTAUTH_URL` points to a `.vercel.app` domain.
- */
 export function resolveCanonicalOrigin(req?: Request): string {
   const configured =
     cleanEnv(process.env.MCP_ISSUER_URL) ||
@@ -162,18 +190,23 @@ export function resolveCanonicalOrigin(req?: Request): string {
   return (configured || 'https://toyhourse.shop').replace(/\/+$/, '');
 }
 
-export function getMcpResourceUrl(origin: string): URL {
-  return new URL(`${origin.replace(/\/+$/, '')}/api/mcp`);
+export function getMcpPathForTarget(serverTarget: McpServerTarget = 'legacy'): string {
+  if (serverTarget === 'admin') return '/api/mcp/admin';
+  if (serverTarget === 'customer') return '/api/mcp/customer';
+  return '/api/mcp';
 }
 
-export function getMcpIssuerUrl(origin: string): string {
-  return origin.replace(/\/+$/, '');
+export function getMcpResourceUrl(origin: string, serverTarget: McpServerTarget = 'legacy'): URL {
+  return new URL(`${origin.replace(/\/+$/, '')}${getMcpPathForTarget(serverTarget)}`);
 }
 
-/**
- * Returns equivalent issuer origins for apex/www ToyHourse production hosts
- * because Vercel redirects `toyhourse.shop` <-> `www.toyhourse.shop`.
- */
+export function getMcpIssuerUrl(origin: string, serverTarget: McpServerTarget = 'legacy'): string {
+  const cleanOrigin = origin.replace(/\/+$/, '');
+  if (serverTarget === 'admin') return `${cleanOrigin}/api/mcp/admin`;
+  if (serverTarget === 'customer') return `${cleanOrigin}/api/mcp/customer`;
+  return cleanOrigin;
+}
+
 export function getEquivalentMcpOrigins(origin: string): string[] {
   const clean = origin.replace(/\/+$/, '');
   try {
@@ -188,26 +221,60 @@ export function getEquivalentMcpOrigins(origin: string): string[] {
   }
 }
 
-export function getEquivalentMcpResourceUrls(origin: string): string[] {
-  return getEquivalentMcpOrigins(origin).map((o) => `${o}/api/mcp`);
+export function getEquivalentMcpIssuers(
+  origin: string,
+  serverTarget: McpServerTarget = 'legacy'
+): string[] {
+  return getEquivalentMcpOrigins(origin).map((o) => getMcpIssuerUrl(o, serverTarget));
 }
 
-export function isAllowedMcpResourceTarget(targetResource: string, requestOrigin: string): boolean {
+export function getEquivalentMcpResourceUrls(
+  origin: string,
+  serverTarget: McpServerTarget = 'legacy'
+): string[] {
+  const p = getMcpPathForTarget(serverTarget);
+  return getEquivalentMcpOrigins(origin).map((o) => `${o}${p}`);
+}
+
+export function isAllowedMcpResourceTarget(
+  targetResource: string,
+  requestOrigin: string,
+  serverTarget: McpServerTarget = 'legacy'
+): boolean {
   const cleanTarget = targetResource.replace(/\/+$/, '').toLowerCase();
-  return getEquivalentMcpResourceUrls(requestOrigin).some(
+  return getEquivalentMcpResourceUrls(requestOrigin, serverTarget).some(
     (allowed) => allowed.toLowerCase() === cleanTarget
   );
 }
 
-export function getMcpAuthorizationServerMetadata(origin: string): ExtendedOAuthMetadata {
-  const base = getMcpIssuerUrl(origin);
+export function getMcpAuthorizationServerMetadata(
+  origin: string,
+  serverTarget: McpServerTarget = 'legacy'
+): ExtendedOAuthMetadata {
+  const baseOrigin = origin.replace(/\/+$/, '');
+  const issuer = getMcpIssuerUrl(baseOrigin, serverTarget);
+
+  const oauthPrefix =
+    serverTarget === 'admin'
+      ? `${baseOrigin}/api/mcp/admin/oauth`
+      : serverTarget === 'customer'
+      ? `${baseOrigin}/api/mcp/customer/oauth`
+      : `${baseOrigin}/api/mcp/oauth`;
+
+  const scopesSupported =
+    serverTarget === 'admin'
+      ? [...ADMIN_MCP_SCOPES]
+      : serverTarget === 'customer'
+      ? [...CUSTOMER_MCP_SCOPES]
+      : [...ALL_MCP_SCOPES];
+
   return {
-    issuer: base,
-    authorization_endpoint: `${base}/api/mcp/oauth/authorize`,
-    token_endpoint: `${base}/api/mcp/oauth/token`,
-    registration_endpoint: `${base}/api/mcp/oauth/register`,
-    revocation_endpoint: `${base}/api/mcp/oauth/revoke`,
-    scopes_supported: [...ALL_MCP_SCOPES],
+    issuer,
+    authorization_endpoint: `${oauthPrefix}/authorize`,
+    token_endpoint: `${oauthPrefix}/token`,
+    registration_endpoint: `${oauthPrefix}/register`,
+    revocation_endpoint: `${oauthPrefix}/revoke`,
+    scopes_supported: scopesSupported,
     response_types_supported: ['code'],
     response_modes_supported: ['query'],
     grant_types_supported: ['authorization_code', 'refresh_token'],
@@ -221,29 +288,49 @@ export function getMcpAuthorizationServerMetadata(origin: string): ExtendedOAuth
     code_challenge_methods_supported: ['S256'],
     client_id_metadata_document_supported: true,
     authorization_response_iss_parameter_supported: true,
-    service_documentation: `${base}/api/mcp`,
+    service_documentation: getMcpResourceUrl(baseOrigin, serverTarget).href,
   };
 }
 
-export function getMcpProtectedResourceMetadata(origin: string): OAuthProtectedResourceMetadata {
-  const base = getMcpIssuerUrl(origin);
-  const resourceServerUrl = getMcpResourceUrl(base);
+export function getMcpProtectedResourceMetadata(
+  origin: string,
+  serverTarget: McpServerTarget = 'legacy'
+): OAuthProtectedResourceMetadata {
+  const baseOrigin = origin.replace(/\/+$/, '');
+  const resourceServerUrl = getMcpResourceUrl(baseOrigin, serverTarget);
   const isLocalhost =
     resourceServerUrl.hostname === 'localhost' || resourceServerUrl.hostname === '127.0.0.1';
 
+  const scopesSupported =
+    serverTarget === 'admin'
+      ? [...ADMIN_MCP_SCOPES]
+      : serverTarget === 'customer'
+      ? [...CUSTOMER_MCP_SCOPES]
+      : [...ALL_MCP_SCOPES];
+
+  const resourceName =
+    serverTarget === 'admin'
+      ? 'ToyHourse Store Management Admin MCP'
+      : serverTarget === 'customer'
+      ? 'ToyHourse Shopping Assistant Customer MCP'
+      : 'ToyHourse E-Commerce MCP Server';
+
   return buildOAuthProtectedResourceMetadata({
-    oauthMetadata: getMcpAuthorizationServerMetadata(base),
+    oauthMetadata: getMcpAuthorizationServerMetadata(baseOrigin, serverTarget),
     resourceServerUrl,
-    scopesSupported: [...ALL_MCP_SCOPES],
-    resourceName: 'ToyHourse E-Commerce MCP Server',
-    serviceDocumentationUrl: new URL(`${base}/contact`),
+    scopesSupported,
+    resourceName,
+    serviceDocumentationUrl: new URL(`${baseOrigin}/contact`),
     dangerouslyAllowInsecureIssuerUrl: isLocalhost,
   });
 }
 
-export function getProtectedResourceMetadataUrlForRequest(req?: Request): string {
+export function getProtectedResourceMetadataUrlForRequest(
+  req?: Request,
+  serverTarget: McpServerTarget = 'legacy'
+): string {
   const origin = resolveCanonicalOrigin(req);
-  return getOAuthProtectedResourceMetadataUrl(getMcpResourceUrl(origin));
+  return getOAuthProtectedResourceMetadataUrl(getMcpResourceUrl(origin, serverTarget));
 }
 
 export function sha256Hex(value: string): string {
@@ -272,9 +359,6 @@ export function isValidRedirectUri(uriStr: string): boolean {
   }
 }
 
-/**
- * Checks whether an IP address is loopback, private, link-local, carrier-grade NAT, or multicast (SSRF protection).
- */
 export function isPrivateOrReservedIp(ip: string): boolean {
   const normalized = ip.replace(/^::ffff:/i, '');
   if (net.isIPv4(normalized)) {
@@ -284,26 +368,28 @@ export function isPrivateOrReservedIp(ip: string): boolean {
     if (a === 169 && b === 254) return true;
     if (a === 172 && b >= 16 && b <= 31) return true;
     if (a === 192 && b === 168) return true;
-    if (a === 100 && b >= 64 && b <= 127) return true; // CGNAT
+    if (a === 100 && b >= 64 && b <= 127) return true;
     if (a >= 224) return true;
     return false;
   }
   if (net.isIPv6(normalized)) {
     const lower = normalized.toLowerCase();
     if (lower === '::' || lower === '::1') return true;
-    if (lower.startsWith('fc') || lower.startsWith('fd')) return true; // ULA
-    if (lower.startsWith('fe8') || lower.startsWith('fe9') || lower.startsWith('fea') || lower.startsWith('feb')) {
-      return true; // Link-local
+    if (lower.startsWith('fc') || lower.startsWith('fd')) return true;
+    if (
+      lower.startsWith('fe8') ||
+      lower.startsWith('fe9') ||
+      lower.startsWith('fea') ||
+      lower.startsWith('feb')
+    ) {
+      return true;
     }
-    if (lower.startsWith('ff')) return true; // Multicast
+    if (lower.startsWith('ff')) return true;
     return false;
   }
   return true;
 }
 
-/**
- * Validates and fetches a remote HTTPS JSON resource safely (with DNS SSRF verification and byte caps).
- */
 export async function fetchSsrfSafeJson(
   rawUrl: string,
   options?: { allowTestHttpLocalhost?: boolean }
@@ -409,9 +495,6 @@ export function isCimdClientId(clientId: string): boolean {
   }
 }
 
-/**
- * Fetches and validates an OAuth Client ID Metadata Document (draft-ietf-oauth-client-id-metadata-document / MCP SEP-991).
- */
 export async function fetchCimdClientMetadata(clientIdUrl: string): Promise<ResolvedOAuthClient> {
   const cached = cimdMemoryCache.get(clientIdUrl);
   if (cached && cached.expiresAt > Date.now()) {
@@ -444,7 +527,6 @@ export async function fetchCimdClientMetadata(clientIdUrl: string): Promise<Reso
   const rawAuthMethod =
     typeof doc.token_endpoint_auth_method === 'string' ? doc.token_endpoint_auth_method : 'none';
 
-  // Symmetric shared-secret methods are strictly forbidden for URL-based CIMD clients
   if (rawAuthMethod === 'client_secret_basic' || rawAuthMethod === 'client_secret_post') {
     throw new Error('invalid_client');
   }
@@ -483,10 +565,10 @@ export async function fetchCimdClientMetadata(clientIdUrl: string): Promise<Reso
   return resolved;
 }
 
-/**
- * Resolves an OAuth client from either MongoDB (RFC 7591 DCR) or HTTPS Client ID Metadata Document (CIMD).
- */
-export async function resolveOAuthClient(clientId: string): Promise<ResolvedOAuthClient | null> {
+export async function resolveOAuthClient(
+  clientId: string,
+  expectedServerTarget?: McpServerTarget
+): Promise<ResolvedOAuthClient | null> {
   if (isCimdClientId(clientId)) {
     try {
       return await fetchCimdClientMetadata(clientId);
@@ -500,6 +582,7 @@ export async function resolveOAuthClient(clientId: string): Promise<ResolvedOAut
     .select('+clientSecretHash')
     .lean()) as {
     clientId: string;
+    serverTarget?: McpServerTarget;
     clientName: string;
     redirectUris: string[];
     tokenEndpointAuthMethod: SupportedTokenEndpointAuthMethod;
@@ -510,8 +593,20 @@ export async function resolveOAuthClient(clientId: string): Promise<ResolvedOAut
 
   if (!doc) return null;
 
+  // Isolate dynamically registered OAuth clients per server target when specified
+  if (
+    expectedServerTarget &&
+    expectedServerTarget !== 'legacy' &&
+    doc.serverTarget &&
+    doc.serverTarget !== 'legacy' &&
+    doc.serverTarget !== expectedServerTarget
+  ) {
+    return null;
+  }
+
   return {
     clientId: doc.clientId,
+    serverTarget: doc.serverTarget,
     clientName: doc.clientName,
     redirectUris: doc.redirectUris || [],
     tokenEndpointAuthMethod: doc.tokenEndpointAuthMethod || 'none',
@@ -522,16 +617,13 @@ export async function resolveOAuthClient(clientId: string): Promise<ResolvedOAut
   };
 }
 
-/**
- * Verifies OAuth client credentials at `/api/mcp/oauth/token` across all supported auth methods:
- * `none`, `client_secret_post`, `client_secret_basic`, and `private_key_jwt` (RFC 7523).
- */
 async function verifyClientAuthentication(params: {
   client: ResolvedOAuthClient;
   clientSecret?: string;
   clientAssertionType?: string;
   clientAssertion?: string;
   origin: string;
+  serverTarget: McpServerTarget;
 }): Promise<void> {
   const { client } = params;
 
@@ -559,7 +651,6 @@ async function verifyClientAuthentication(params: {
       params.clientAssertionType !== 'urn:ietf:params:oauth:client-assertion-type:jwt-bearer' ||
       !params.clientAssertion
     ) {
-      // Allow public fallback ONLY if this is NOT strict or wait: RFC 7523 requires client_assertion
       throw new Error('invalid_client');
     }
 
@@ -588,23 +679,21 @@ async function verifyClientAuthentication(params: {
       throw new Error('invalid_client');
     }
 
-    const tokenEndpointUrl = `${getMcpIssuerUrl(params.origin)}/api/mcp/oauth/token`;
-    const issuerUrl = getMcpIssuerUrl(params.origin);
+    const meta = getMcpAuthorizationServerMetadata(params.origin, params.serverTarget);
     const localJwks = createLocalJWKSet(keySetData);
 
     try {
       const { payload } = await jwtVerify(params.clientAssertion, localJwks, {
         issuer: client.clientId,
         subject: client.clientId,
-        audience: [tokenEndpointUrl, issuerUrl],
+        audience: [meta.token_endpoint, meta.issuer, params.origin.replace(/\/+$/, '')],
         algorithms: ['RS256', 'RS384', 'RS512', 'ES256', 'ES384', 'PS256', 'EdDSA'],
         clockTolerance: 30,
         maxTokenAge: '10m',
       });
 
-      // Best-effort jti replay check
       if (typeof payload.jti === 'string' && payload.jti && hasRedis && redis) {
-        const replayKey = `mcp:client_assertion:${sha256Hex(payload.jti)}`;
+        const replayKey = `mcp:client_assertion:${params.serverTarget}:${sha256Hex(payload.jti)}`;
         const alreadySeen = await redis.set(replayKey, '1', { ex: 600, nx: true }).catch(() => 'OK');
         if (!alreadySeen) {
           throw new Error('invalid_client');
@@ -617,27 +706,69 @@ async function verifyClientAuthentication(params: {
 }
 
 /**
- * Normalizes requested OAuth scopes for public callers.
- * Security rule: non-admin users ALWAYS have `mcp:admin` stripped; even for admins, `mcp:admin`
- * is ONLY included when `allowAdminScope === true` from explicit consent + live DB check.
+ * Normalizes requested scopes for the target server.
+ * Security rule: Customer & public paths NEVER admit `mcp:admin*` scopes; Admin paths NEVER accept customer self-registration.
+ */
+export function sanitizeScopesForServerTarget(
+  rawScope: string | null | undefined,
+  serverTarget: McpServerTarget,
+  allowAdminScopes = false
+): McpScope[] {
+  if (serverTarget === 'admin') {
+    if (!allowAdminScopes) {
+      return [];
+    }
+    const adminAllowed = new Set<string>(ADMIN_MCP_SCOPES);
+    if (!rawScope || !rawScope.trim()) {
+      return [...ADMIN_MCP_SCOPES];
+    }
+    const parsed = rawScope
+      .trim()
+      .split(/\s+/)
+      .filter((s) => adminAllowed.has(s)) as McpScope[];
+    return parsed.length > 0 ? Array.from(new Set(parsed)) : [...ADMIN_MCP_SCOPES];
+  }
+
+  if (serverTarget === 'customer') {
+    const custAllowed = new Set<string>(['mcp:customer', 'mcp:customer:profile', 'mcp:customer:cart', 'mcp:customer:orders', 'mcp:read', 'mcp:cart', 'mcp:orders']);
+    if (!rawScope || !rawScope.trim()) {
+      return [...CUSTOMER_MCP_SCOPES];
+    }
+    const parsed = rawScope
+      .trim()
+      .split(/\s+/)
+      .filter((s) => custAllowed.has(s)) as McpScope[];
+    return parsed.length > 0 ? Array.from(new Set(parsed)) : [...CUSTOMER_MCP_SCOPES];
+  }
+
+  // Legacy endpoint: strip admin scopes unless allowAdminScopes=true
+  const legacyAllowed = new Set<string>(
+    allowAdminScopes
+      ? ALL_MCP_SCOPES
+      : ['mcp:customer', 'mcp:customer:profile', 'mcp:customer:cart', 'mcp:customer:orders', 'mcp:read', 'mcp:cart', 'mcp:orders']
+  );
+  if (!rawScope || !rawScope.trim()) {
+    return ['mcp:read', 'mcp:cart', 'mcp:orders'];
+  }
+  const parsed = rawScope
+    .trim()
+    .split(/\s+/)
+    .filter((s) => legacyAllowed.has(s)) as McpScope[];
+  return parsed.length > 0 ? Array.from(new Set(parsed)) : ['mcp:read'];
+}
+
+/**
+ * Compatibility export for callers importing `sanitizePublicRequestedScopes`.
  */
 export function sanitizePublicRequestedScopes(
   rawScope?: string | null,
-  options?: { allowAdminScope?: boolean }
+  options?: { allowAdminScope?: boolean; serverTarget?: McpServerTarget }
 ): McpScope[] {
-  const allowedList = options?.allowAdminScope ? ALL_MCP_SCOPES : CUSTOMER_SCOPES;
-  const allowed = new Set<string>(allowedList);
-
-  if (!rawScope || !rawScope.trim()) {
-    return [...CUSTOMER_SCOPES];
-  }
-
-  const requested = rawScope
-    .trim()
-    .split(/\s+/)
-    .filter((s) => allowed.has(s)) as McpScope[];
-
-  return requested.length > 0 ? Array.from(new Set(requested)) : ['mcp:read'];
+  return sanitizeScopesForServerTarget(
+    rawScope,
+    options?.serverTarget ?? 'legacy',
+    Boolean(options?.allowAdminScope)
+  );
 }
 
 export interface IssuedAccessToken {
@@ -656,25 +787,33 @@ export async function issueMcpAccessToken(params: {
   scopes: McpScope[];
   clientId: string;
   origin: string;
-  authMethod: 'oauth_jwt' | 'admin_session_token';
+  serverTarget?: McpServerTarget;
+  authMethod: 'oauth_jwt' | 'admin_session_token' | 'customer_otp_token';
   ttlSeconds?: number;
 }): Promise<IssuedAccessToken> {
+  const serverTarget: McpServerTarget = params.serverTarget ?? 'legacy';
   const ttl = Math.min(
     params.role === 'customer' ? ACCESS_TOKEN_TTL_SECONDS : ADMIN_TOKEN_TTL_SECONDS,
     Math.max(60, params.ttlSeconds ?? ACCESS_TOKEN_TTL_SECONDS)
   );
   const jti = crypto.randomUUID();
-  const issuer = getMcpIssuerUrl(params.origin);
-  const audience = getMcpResourceUrl(params.origin).href;
+  const issuer = getMcpIssuerUrl(params.origin, serverTarget);
+  const audience = getMcpResourceUrl(params.origin, serverTarget).href;
   const nowSec = Math.floor(Date.now() / 1000);
   const expiresAt = new Date((nowSec + ttl) * 1000);
   const scopeStr = params.scopes.join(' ');
+
+  const signingKey =
+    serverTarget === 'legacy'
+      ? getLegacyDirectMcpSigningSecretBytes()
+      : getMcpSigningSecretBytes(serverTarget);
 
   const jwt = await new SignJWT({
     email: params.email,
     role: params.role,
     scope: scopeStr,
     client_id: params.clientId,
+    server_target: serverTarget,
     auth_method: params.authMethod,
   })
     .setProtectedHeader({ alg: 'HS256', typ: 'JWT' })
@@ -684,7 +823,7 @@ export async function issueMcpAccessToken(params: {
     .setJti(jti)
     .setIssuedAt(nowSec)
     .setExpirationTime(nowSec + ttl)
-    .sign(getMcpSigningSecretBytes());
+    .sign(signingKey);
 
   return {
     accessToken: jwt,
@@ -697,7 +836,8 @@ export async function issueMcpAccessToken(params: {
 }
 
 /**
- * Registers an OAuth 2.1 Dynamic Client (RFC 7591).
+ * Registers an OAuth 2.1 Dynamic Client (RFC 7591), isolated to `serverTarget`.
+ * NEVER grants store/admin privileges by itself.
  */
 export async function registerOAuthClient(input: {
   client_name?: string;
@@ -708,7 +848,9 @@ export async function registerOAuthClient(input: {
   jwks_uri?: string;
   jwks?: JSONWebKeySet;
   createdByUserId?: string;
+  serverTarget?: McpServerTarget;
 }) {
+  const serverTarget: McpServerTarget = input.serverTarget ?? 'legacy';
   if (!Array.isArray(input.redirect_uris) || input.redirect_uris.length === 0) {
     throw new Error('redirect_uris is required');
   }
@@ -727,14 +869,19 @@ export async function registerOAuthClient(input: {
     authMethod = 'private_key_jwt';
   }
 
-  const clientId = `th_mcp_${crypto.randomBytes(16).toString('hex')}`;
+  const clientId = `th_mcp_${serverTarget}_${crypto.randomBytes(14).toString('hex')}`;
   const needsSecret = authMethod === 'client_secret_post' || authMethod === 'client_secret_basic';
   const rawSecret = needsSecret ? crypto.randomBytes(32).toString('hex') : null;
-  const scopes = sanitizePublicRequestedScopes(input.scope, { allowAdminScope: false });
+  const scopes = sanitizeScopesForServerTarget(
+    input.scope,
+    serverTarget,
+    serverTarget === 'admin'
+  );
 
   await connectToDatabase();
   const doc = await McpOAuthClient.create({
     clientId,
+    serverTarget,
     clientSecretHash: rawSecret ? sha256Hex(rawSecret) : null,
     clientName: (input.client_name || 'MCP Client').trim().slice(0, 100),
     redirectUris: input.redirect_uris,
@@ -761,10 +908,6 @@ export async function registerOAuthClient(input: {
   };
 }
 
-/**
- * Issues a single-use PKCE authorization code after authenticated user consent.
- * `allowAdminScope` MUST only be true after server-side DB verification of `admin`/`manager` role.
- */
 export async function createAuthorizationCode(params: {
   clientId: string;
   userId: string;
@@ -774,7 +917,9 @@ export async function createAuthorizationCode(params: {
   codeChallenge: string;
   codeChallengeMethod?: string;
   allowAdminScope?: boolean;
+  serverTarget?: McpServerTarget;
 }): Promise<string> {
+  const serverTarget: McpServerTarget = params.serverTarget ?? 'legacy';
   if (params.codeChallengeMethod && params.codeChallengeMethod !== 'S256') {
     throw new Error('Only S256 PKCE code_challenge_method is supported.');
   }
@@ -782,19 +927,22 @@ export async function createAuthorizationCode(params: {
     throw new Error('Valid PKCE code_challenge (S256) is required.');
   }
 
-  const client = await resolveOAuthClient(params.clientId);
+  const client = await resolveOAuthClient(params.clientId, serverTarget);
   if (!client || !client.redirectUris.includes(params.redirectUri)) {
     throw new Error('Unknown client_id or unauthorized redirect_uri.');
   }
 
   const rawCode = crypto.randomBytes(32).toString('base64url');
-  const scopes = sanitizePublicRequestedScopes(params.scope, {
-    allowAdminScope: Boolean(params.allowAdminScope),
-  });
+  const scopes = sanitizeScopesForServerTarget(
+    params.scope,
+    serverTarget,
+    serverTarget === 'customer' ? false : Boolean(params.allowAdminScope)
+  );
 
   await connectToDatabase();
   await McpOAuthCode.create({
     codeHash: sha256Hex(rawCode),
+    serverTarget,
     clientId: params.clientId,
     userId: params.userId,
     redirectUri: params.redirectUri,
@@ -809,9 +957,6 @@ export async function createAuthorizationCode(params: {
   return rawCode;
 }
 
-/**
- * Exchanges a single-use authorization code + PKCE code_verifier for short-lived access + refresh tokens.
- */
 export async function exchangeAuthorizationCode(params: {
   code: string;
   clientId: string;
@@ -822,8 +967,10 @@ export async function exchangeAuthorizationCode(params: {
   codeVerifier: string;
   resource?: string;
   origin: string;
+  serverTarget?: McpServerTarget;
 }) {
-  const client = await resolveOAuthClient(params.clientId);
+  const serverTarget: McpServerTarget = params.serverTarget ?? 'legacy';
+  const client = await resolveOAuthClient(params.clientId, serverTarget);
   if (!client) {
     throw new Error('invalid_client');
   }
@@ -834,6 +981,7 @@ export async function exchangeAuthorizationCode(params: {
     clientAssertionType: params.clientAssertionType,
     clientAssertion: params.clientAssertion,
     origin: params.origin,
+    serverTarget,
   });
 
   await connectToDatabase();
@@ -854,24 +1002,30 @@ export async function exchangeAuthorizationCode(params: {
     throw new Error('invalid_grant');
   }
 
+  // Strictly prevent cross-server code replay
+  if (authCode.serverTarget && authCode.serverTarget !== serverTarget) {
+    throw new Error('invalid_target');
+  }
+
   if (authCode.redirectUri !== params.redirectUri) {
     throw new Error('invalid_grant');
   }
 
-  // Enforce RFC 8707 audience / resource match when specified
-  const expectedResource = getMcpResourceUrl(params.origin).href.replace(/\/+$/, '');
+  const expectedResource = getMcpResourceUrl(params.origin, serverTarget).href.replace(/\/+$/, '');
   const codeResource = String(authCode.resource || expectedResource).replace(/\/+$/, '');
   if (params.resource) {
     const reqResource = params.resource.replace(/\/+$/, '');
     if (
       reqResource !== codeResource &&
-      !(isAllowedMcpResourceTarget(reqResource, params.origin) && isAllowedMcpResourceTarget(codeResource, params.origin))
+      !(
+        isAllowedMcpResourceTarget(reqResource, params.origin, serverTarget) &&
+        isAllowedMcpResourceTarget(codeResource, params.origin, serverTarget)
+      )
     ) {
       throw new Error('invalid_target');
     }
   }
 
-  // Verify PKCE S256
   const expectedChallenge = computePkceS256Challenge(params.codeVerifier);
   const actualBuf = Buffer.from(expectedChallenge);
   const storedBuf = Buffer.from(String(authCode.codeChallenge));
@@ -887,22 +1041,27 @@ export async function exchangeAuthorizationCode(params: {
     throw new Error('invalid_grant');
   }
 
-  // Authoritative server-side RBAC: only live DB admin/manager can hold `mcp:admin`
   const liveRole: 'customer' | 'admin' | 'manager' =
     user.role === 'admin' || user.role === 'manager' ? user.role : 'customer';
 
-  const grantedScopes = (authCode.scopes as McpScope[]).filter(
-    (s) => s !== 'mcp:admin' || liveRole === 'admin' || liveRole === 'manager'
+  if (serverTarget === 'admin' && liveRole === 'customer') {
+    throw new Error('invalid_grant');
+  }
+
+  const finalScopes = sanitizeScopesForServerTarget(
+    (authCode.scopes as string[]).join(' '),
+    serverTarget,
+    serverTarget === 'customer' ? false : liveRole === 'admin' || liveRole === 'manager'
   );
-  const finalScopes: McpScope[] = grantedScopes.length > 0 ? grantedScopes : ['mcp:read'];
 
   const issued = await issueMcpAccessToken({
     userId: user._id.toString(),
     email: user.email,
-    role: liveRole,
+    role: serverTarget === 'customer' ? 'customer' : liveRole,
     scopes: finalScopes,
     clientId: params.clientId,
     origin: params.origin,
+    serverTarget,
     authMethod: 'oauth_jwt',
   });
 
@@ -910,6 +1069,7 @@ export async function exchangeAuthorizationCode(params: {
   await McpOAuthRefreshToken.create({
     tokenHash: sha256Hex(rawRefresh),
     jtiFamily: crypto.randomUUID(),
+    serverTarget,
     clientId: params.clientId,
     userId: user._id.toString(),
     resource: codeResource,
@@ -927,9 +1087,6 @@ export async function exchangeAuthorizationCode(params: {
   };
 }
 
-/**
- * Rotates an OAuth 2.1 refresh token cleanly (old token is invalidated immediately).
- */
 export async function exchangeRefreshToken(params: {
   refreshToken: string;
   clientId: string;
@@ -938,8 +1095,10 @@ export async function exchangeRefreshToken(params: {
   clientAssertion?: string;
   resource?: string;
   origin: string;
+  serverTarget?: McpServerTarget;
 }) {
-  const client = await resolveOAuthClient(params.clientId);
+  const serverTarget: McpServerTarget = params.serverTarget ?? 'legacy';
+  const client = await resolveOAuthClient(params.clientId, serverTarget);
   if (!client) {
     throw new Error('invalid_client');
   }
@@ -950,6 +1109,7 @@ export async function exchangeRefreshToken(params: {
     clientAssertionType: params.clientAssertionType,
     clientAssertion: params.clientAssertion,
     origin: params.origin,
+    serverTarget,
   });
 
   await connectToDatabase();
@@ -970,12 +1130,19 @@ export async function exchangeRefreshToken(params: {
     throw new Error('invalid_grant');
   }
 
+  if (existing.serverTarget && existing.serverTarget !== serverTarget) {
+    throw new Error('invalid_target');
+  }
+
   const expectedResource = String(existing.resource || '').replace(/\/+$/, '');
   if (params.resource) {
     const reqResource = params.resource.replace(/\/+$/, '');
     if (
       reqResource !== expectedResource &&
-      !(isAllowedMcpResourceTarget(reqResource, params.origin) && isAllowedMcpResourceTarget(expectedResource, params.origin))
+      !(
+        isAllowedMcpResourceTarget(reqResource, params.origin, serverTarget) &&
+        isAllowedMcpResourceTarget(expectedResource, params.origin, serverTarget)
+      )
     ) {
       throw new Error('invalid_target');
     }
@@ -1005,18 +1172,24 @@ export async function exchangeRefreshToken(params: {
   const liveRole: 'customer' | 'admin' | 'manager' =
     user.role === 'admin' || user.role === 'manager' ? user.role : 'customer';
 
-  const grantedScopes = (existing.scopes as McpScope[]).filter(
-    (s) => s !== 'mcp:admin' || liveRole === 'admin' || liveRole === 'manager'
+  if (serverTarget === 'admin' && liveRole === 'customer') {
+    throw new Error('invalid_grant');
+  }
+
+  const finalScopes = sanitizeScopesForServerTarget(
+    (existing.scopes as string[]).join(' '),
+    serverTarget,
+    serverTarget === 'customer' ? false : liveRole === 'admin' || liveRole === 'manager'
   );
-  const finalScopes: McpScope[] = grantedScopes.length > 0 ? grantedScopes : ['mcp:read'];
 
   const issued = await issueMcpAccessToken({
     userId: user._id.toString(),
     email: user.email,
-    role: liveRole,
+    role: serverTarget === 'customer' ? 'customer' : liveRole,
     scopes: finalScopes,
     clientId: params.clientId,
     origin: params.origin,
+    serverTarget,
     authMethod: 'oauth_jwt',
   });
 
@@ -1024,6 +1197,7 @@ export async function exchangeRefreshToken(params: {
   await McpOAuthRefreshToken.create({
     tokenHash: sha256Hex(nextRefresh),
     jtiFamily: existing.jtiFamily,
+    serverTarget,
     clientId: params.clientId,
     userId: user._id.toString(),
     resource: expectedResource,
@@ -1041,10 +1215,6 @@ export async function exchangeRefreshToken(params: {
   };
 }
 
-/**
- * Extracts unverified `sub`/`iss` client ID from a JWT assertion strictly as a lookup identifier
- * before full cryptographic verification in `verifyClientAuthentication()`.
- */
 export function extractClientIdFromAssertion(clientAssertion?: string): string | null {
   if (!clientAssertion || typeof clientAssertion !== 'string') return null;
   try {
@@ -1057,9 +1227,6 @@ export function extractClientIdFromAssertion(clientAssertion?: string): string |
   }
 }
 
-/**
- * Marks a specific JWT `jti` or refresh token as revoked (stored in both Redis and MongoDB).
- */
 export async function revokeMcpToken(params: {
   token?: string;
   jti?: string;
@@ -1115,9 +1282,6 @@ export async function revokeMcpToken(params: {
   }
 }
 
-/**
- * Account-level revocation: invalidates ALL previously issued MCP access and refresh tokens for a user.
- */
 export async function revokeAllUserMcpTokens(userId: string, actorId?: string) {
   await connectToDatabase();
   const now = new Date();

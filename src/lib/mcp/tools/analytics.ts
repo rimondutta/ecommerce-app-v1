@@ -33,7 +33,7 @@ export function registerAnalyticsTools(server: McpServer): void {
     },
     async (args: z.infer<typeof AdminAnalyticsRangeInputSchema>, ctx: ServerContext) => {
       try {
-        requireAdminPrincipal(ctx);
+        requireAdminPrincipal(ctx, 'mcp:admin:analytics');
         await enforceContextRateLimit(ctx, 'admin');
         return toToolSuccessResult(await adminSalesSummaryService(args));
       } catch (err) {
@@ -52,7 +52,7 @@ export function registerAnalyticsTools(server: McpServer): void {
     },
     async (args: z.infer<typeof AdminDailySalesInputSchema>, ctx: ServerContext) => {
       try {
-        requireAdminPrincipal(ctx);
+        requireAdminPrincipal(ctx, 'mcp:admin:analytics');
         await enforceContextRateLimit(ctx, 'admin');
         return toToolSuccessResult(await adminDailySalesService(args));
       } catch (err) {
@@ -71,7 +71,7 @@ export function registerAnalyticsTools(server: McpServer): void {
     },
     async (args: z.infer<typeof AdminMonthlySalesInputSchema>, ctx: ServerContext) => {
       try {
-        requireAdminPrincipal(ctx);
+        requireAdminPrincipal(ctx, 'mcp:admin:analytics');
         await enforceContextRateLimit(ctx, 'admin');
         return toToolSuccessResult(await adminMonthlySalesService(args));
       } catch (err) {
@@ -90,7 +90,7 @@ export function registerAnalyticsTools(server: McpServer): void {
     },
     async (args: z.infer<typeof AdminTopProductsInputSchema>, ctx: ServerContext) => {
       try {
-        requireAdminPrincipal(ctx);
+        requireAdminPrincipal(ctx, 'mcp:admin:analytics');
         await enforceContextRateLimit(ctx, 'admin');
         return toToolSuccessResult(await adminTopProductsService(args));
       } catch (err) {
@@ -110,7 +110,7 @@ export function registerAnalyticsTools(server: McpServer): void {
     },
     async (_args: z.infer<typeof EmptyInputSchema>, ctx: ServerContext) => {
       try {
-        requireAdminPrincipal(ctx);
+        requireAdminPrincipal(ctx, 'mcp:admin:analytics');
         await enforceContextRateLimit(ctx, 'admin');
         return toToolSuccessResult(await adminInventorySummaryService());
       } catch (err) {
@@ -129,7 +129,7 @@ export function registerAnalyticsTools(server: McpServer): void {
     },
     async (args: z.infer<typeof AdminAnalyticsRangeInputSchema>, ctx: ServerContext) => {
       try {
-        requireAdminPrincipal(ctx);
+        requireAdminPrincipal(ctx, 'mcp:admin:analytics');
         await enforceContextRateLimit(ctx, 'admin');
         return toToolSuccessResult(await adminOrderStatisticsService(args));
       } catch (err) {
@@ -148,7 +148,7 @@ export function registerAnalyticsTools(server: McpServer): void {
     },
     async (args: z.infer<typeof AdminAnalyticsRangeInputSchema>, ctx: ServerContext) => {
       try {
-        requireAdminPrincipal(ctx);
+        requireAdminPrincipal(ctx, 'mcp:admin:analytics');
         await enforceContextRateLimit(ctx, 'admin');
         return toToolSuccessResult(await adminRevenueReportService(args));
       } catch (err) {
@@ -167,7 +167,7 @@ export function registerAnalyticsTools(server: McpServer): void {
     },
     async (_args: z.infer<typeof EmptyInputSchema>, ctx: ServerContext) => {
       try {
-        requireAdminPrincipal(ctx);
+        requireAdminPrincipal(ctx, 'mcp:admin:analytics');
         await enforceContextRateLimit(ctx, 'admin');
         return toToolSuccessResult(await adminPendingOrdersReportService());
       } catch (err) {

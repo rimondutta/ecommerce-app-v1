@@ -7,12 +7,14 @@ import {
 } from '@/lib/mcp/context';
 import {
   CreateOrderInputSchema,
+  PreviewOrderInputSchema,
   OrderIdInputSchema,
   TrackOrderInputSchema,
   CancelOrderInputSchema,
 } from '@/lib/mcp/schemas';
 import {
   createMcpOrderService,
+  previewOrderService,
   getOrderStatusService,
   getOrderDetailsService,
   trackOrderService,
@@ -20,85 +22,7 @@ import {
 } from '@/lib/mcp/services/orders';
 import { toToolErrorResult, toToolSuccessResult } from '@/lib/mcp/errors';
 
-export function registerOrderTools(server: McpServer): void {
-  server.registerTool(
-    'create_order',
-    {
-      title: 'Create Customer Order',
-      description:
-        'Create an order for the authenticated customer using an idempotencyKey, recalculating all prices/shipping server-side and reserving MongoDB stock atomically.',
-      inputSchema: CreateOrderInputSchema,
-      annotations: {
-        readOnlyHint: false,
-        destructiveHint: false,
-        idempotentHint: true,
-        openWorldHint: false,
-      },
-    },
-    async (args: z.infer<typeof CreateOrderInputSchema>, ctx: ServerContext) => {
-      try {
-        const principal = requireCustomerPrincipal(ctx, 'mcp:orders');
-        await enforceContextRateLimit(ctx, 'order');
-        const result = await createMcpOrderService(principal, args);
-        return toToolSuccessResult(result);
-      } catch (err) {
-        return toToolErrorResult(err, 'create_order');
-      }
-    }
-  );
-
-  server.registerTool(
-    'get_order_status',
-    {
-      title: 'Get My Order Status',
-      description:
-        'Get the current fulfillment, payment, and courier status for an order owned by the authenticated customer.',
-      inputSchema: OrderIdInputSchema,
-      annotations: {
-        readOnlyHint: true,
-        destructiveHint: false,
-        idempotentHint: true,
-        openWorldHint: false,
-      },
-    },
-    async (args: z.infer<typeof OrderIdInputSchema>, ctx: ServerContext) => {
-      try {
-        const principal = requireCustomerPrincipal(ctx, 'mcp:orders');
-        await enforceContextRateLimit(ctx, 'customer');
-        const result = await getOrderStatusService(principal, args);
-        return toToolSuccessResult(result);
-      } catch (err) {
-        return toToolErrorResult(err, 'get_order_status');
-      }
-    }
-  );
-
-  server.registerTool(
-    'get_order_details',
-    {
-      title: 'Get My Order Details',
-      description:
-        'Retrieve line items, totals, payment status, and courier details for an order owned by the authenticated customer.',
-      inputSchema: OrderIdInputSchema,
-      annotations: {
-        readOnlyHint: true,
-        destructiveHint: false,
-        idempotentHint: true,
-        openWorldHint: false,
-      },
-    },
-    async (args: z.infer<typeof OrderIdInputSchema>, ctx: ServerContext) => {
-      try {
-        const principal = requireCustomerPrincipal(ctx, 'mcp:orders');
-        await enforceContextRateLimit(ctx, 'customer');
-        const result = await getOrderDetailsService(principal, args);
-        return toToolSuccessResult(result);
-      } catch (err) {
-        return toToolErrorResult(err, 'get_order_details');
-      }
-    }
-  );
-
+export function registerOrderTools(server: McpServer, includeAuthenticatedTools = true): void {
   server.registerTool(
     'track_order',
     {
@@ -125,6 +49,110 @@ export function registerOrderTools(server: McpServer): void {
     }
   );
 
+  if (!includeAuthenticatedTools) {
+    return;
+  }
+
+  server.registerTool(
+    'preview_order',
+    {
+      title: 'Preview Order Summary & Totals',
+      description:
+        'Calculates authoritative item prices, discounts, shipping cost, and grand total without placing an order. Show this summary and obtain explicit customer confirmation before calling create_order.',
+      inputSchema: PreviewOrderInputSchema,
+      annotations: {
+        readOnlyHint: true,
+        destructiveHint: false,
+        idempotentHint: true,
+        openWorldHint: false,
+      },
+    },
+    async (args: z.infer<typeof PreviewOrderInputSchema>, ctx: ServerContext) => {
+      try {
+        const principal = requireCustomerPrincipal(ctx, 'mcp:customer:orders');
+        await enforceContextRateLimit(ctx, 'customer');
+        return toToolSuccessResult(await previewOrderService(principal, args));
+      } catch (err) {
+        return toToolErrorResult(err, 'preview_order');
+      }
+    }
+  );
+
+  server.registerTool(
+    'create_order',
+    {
+      title: 'Create Customer Order',
+      description:
+        'Places an order ONLY after showing preview_order summary and receiving explicit customer confirmation (confirmOrder=true). Uses idempotencyKey and server-side prices/inventory.',
+      inputSchema: CreateOrderInputSchema,
+      annotations: {
+        readOnlyHint: false,
+        destructiveHint: false,
+        idempotentHint: true,
+        openWorldHint: false,
+      },
+    },
+    async (args: z.infer<typeof CreateOrderInputSchema>, ctx: ServerContext) => {
+      try {
+        const principal = requireCustomerPrincipal(ctx, 'mcp:customer:orders');
+        await enforceContextRateLimit(ctx, 'order');
+        return toToolSuccessResult(await createMcpOrderService(principal, args));
+      } catch (err) {
+        return toToolErrorResult(err, 'create_order');
+      }
+    }
+  );
+
+  server.registerTool(
+    'get_order_status',
+    {
+      title: 'Get My Order Status',
+      description:
+        'Get the current fulfillment, payment, and courier status for an order owned by the authenticated customer.',
+      inputSchema: OrderIdInputSchema,
+      annotations: {
+        readOnlyHint: true,
+        destructiveHint: false,
+        idempotentHint: true,
+        openWorldHint: false,
+      },
+    },
+    async (args: z.infer<typeof OrderIdInputSchema>, ctx: ServerContext) => {
+      try {
+        const principal = requireCustomerPrincipal(ctx, 'mcp:customer:orders');
+        await enforceContextRateLimit(ctx, 'customer');
+        return toToolSuccessResult(await getOrderStatusService(principal, args));
+      } catch (err) {
+        return toToolErrorResult(err, 'get_order_status');
+      }
+    }
+  );
+
+  server.registerTool(
+    'get_order_details',
+    {
+      title: 'Get My Order Details',
+      description:
+        'Retrieve line items, totals, payment status, and courier details for an order owned by the authenticated customer.',
+      inputSchema: OrderIdInputSchema,
+      annotations: {
+        readOnlyHint: true,
+        destructiveHint: false,
+        idempotentHint: true,
+        openWorldHint: false,
+      },
+    },
+    async (args: z.infer<typeof OrderIdInputSchema>, ctx: ServerContext) => {
+      try {
+        const principal = requireCustomerPrincipal(ctx, 'mcp:customer:orders');
+        await enforceContextRateLimit(ctx, 'customer');
+        return toToolSuccessResult(await getOrderDetailsService(principal, args));
+      } catch (err) {
+        return toToolErrorResult(err, 'get_order_details');
+      }
+    }
+  );
+
   server.registerTool(
     'cancel_order',
     {
@@ -141,14 +169,12 @@ export function registerOrderTools(server: McpServer): void {
     },
     async (args: z.infer<typeof CancelOrderInputSchema>, ctx: ServerContext) => {
       try {
-        const principal = requireCustomerPrincipal(ctx, 'mcp:orders');
+        const principal = requireCustomerPrincipal(ctx, 'mcp:customer:orders');
         await enforceContextRateLimit(ctx, 'write');
-        const result = await cancelCustomerOrderService(principal, args);
-        return toToolSuccessResult(result);
+        return toToolSuccessResult(await cancelCustomerOrderService(principal, args));
       } catch (err) {
         return toToolErrorResult(err, 'cancel_order');
       }
     }
   );
 }
-

@@ -41,7 +41,7 @@ export function registerAdminProductTools(server: McpServer): void {
     },
     async (args: z.infer<typeof AdminCreateProductInputSchema>, ctx: ServerContext) => {
       try {
-        const principal = requireAdminPrincipal(ctx);
+        const principal = requireAdminPrincipal(ctx, 'mcp:admin:products');
         await enforceContextRateLimit(ctx, 'admin');
         const result = await adminCreateProductService(principal, args);
         return toToolSuccessResult(result);
@@ -66,7 +66,7 @@ export function registerAdminProductTools(server: McpServer): void {
     },
     async (args: z.infer<typeof AdminUpdateProductInputSchema>, ctx: ServerContext) => {
       try {
-        const principal = requireAdminPrincipal(ctx);
+        const principal = requireAdminPrincipal(ctx, 'mcp:admin:products');
         await enforceContextRateLimit(ctx, 'admin');
         const result = await adminUpdateProductService(principal, args);
         return toToolSuccessResult(result);
@@ -92,7 +92,7 @@ export function registerAdminProductTools(server: McpServer): void {
     },
     async (args: z.infer<typeof AdminGetProductInputSchema>, ctx: ServerContext) => {
       try {
-        requireAdminPrincipal(ctx);
+        requireAdminPrincipal(ctx, 'mcp:admin:products');
         await enforceContextRateLimit(ctx, 'admin');
         const result = await adminGetProductService(args);
         return toToolSuccessResult(result);
@@ -118,7 +118,7 @@ export function registerAdminProductTools(server: McpServer): void {
     },
     async (args: z.infer<typeof AdminListProductsInputSchema>, ctx: ServerContext) => {
       try {
-        requireAdminPrincipal(ctx);
+        requireAdminPrincipal(ctx, 'mcp:admin:products');
         await enforceContextRateLimit(ctx, 'admin');
         const result = await adminListProductsService(args);
         return toToolSuccessResult(result);
@@ -144,7 +144,7 @@ export function registerAdminProductTools(server: McpServer): void {
     },
     async (args: z.infer<typeof AdminSearchProductsInputSchema>, ctx: ServerContext) => {
       try {
-        requireAdminPrincipal(ctx);
+        requireAdminPrincipal(ctx, 'mcp:admin:products');
         await enforceContextRateLimit(ctx, 'admin');
         const result = await adminSearchProductsService(args);
         return toToolSuccessResult(result);
@@ -170,7 +170,7 @@ export function registerAdminProductTools(server: McpServer): void {
     },
     async (args: z.infer<typeof AdminDeleteProductInputSchema>, ctx: ServerContext) => {
       try {
-        const principal = requireAdminPrincipal(ctx);
+        const principal = requireAdminPrincipal(ctx, 'mcp:admin:products');
         await enforceContextRateLimit(ctx, 'admin');
         const result = await adminDeleteProductService(principal, args);
         return toToolSuccessResult(result);
@@ -195,7 +195,7 @@ export function registerAdminProductTools(server: McpServer): void {
     },
     async (args: z.infer<typeof AdminProductIdInputSchema>, ctx: ServerContext) => {
       try {
-        const principal = requireAdminPrincipal(ctx);
+        const principal = requireAdminPrincipal(ctx, 'mcp:admin:products');
         await enforceContextRateLimit(ctx, 'admin');
         const result = await adminSetPublishService(principal, args, true);
         return toToolSuccessResult(result);
@@ -220,7 +220,7 @@ export function registerAdminProductTools(server: McpServer): void {
     },
     async (args: z.infer<typeof AdminProductIdInputSchema>, ctx: ServerContext) => {
       try {
-        const principal = requireAdminPrincipal(ctx);
+        const principal = requireAdminPrincipal(ctx, 'mcp:admin:products');
         await enforceContextRateLimit(ctx, 'admin');
         const result = await adminSetPublishService(principal, args, false);
         return toToolSuccessResult(result);
@@ -246,7 +246,7 @@ export function registerAdminProductTools(server: McpServer): void {
     },
     async (args: z.infer<typeof AdminBulkUpdateProductsInputSchema>, ctx: ServerContext) => {
       try {
-        const principal = requireAdminPrincipal(ctx);
+        const principal = requireAdminPrincipal(ctx, 'mcp:admin:products');
         await enforceContextRateLimit(ctx, 'admin');
         const result = await adminBulkUpdateProductsService(principal, args);
         return toToolSuccessResult(result);
@@ -272,7 +272,7 @@ export function registerAdminProductTools(server: McpServer): void {
     },
     async (args: z.infer<typeof AdminImportProductsInputSchema>, ctx: ServerContext) => {
       try {
-        const principal = requireAdminPrincipal(ctx);
+        const principal = requireAdminPrincipal(ctx, 'mcp:admin:products');
         await enforceContextRateLimit(ctx, 'admin');
         const result = await adminImportProductsService(principal, args);
         return toToolSuccessResult(result);

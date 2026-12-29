@@ -13,7 +13,7 @@ import {
 } from '@/lib/mcp/services/inventory';
 import { toToolErrorResult, toToolSuccessResult } from '@/lib/mcp/errors';
 
-export function registerInventoryTools(server: McpServer): void {
+export function registerInventoryTools(server: McpServer, includeAdminTools = false): void {
   server.registerTool(
     'check_stock',
     {
@@ -64,30 +64,31 @@ export function registerInventoryTools(server: McpServer): void {
     }
   );
 
-  server.registerTool(
-    'get_low_stock_products',
-    {
-      title: 'Get Low Stock Products (Admin)',
-      description:
-        'Admin-only tool to inspect products and active variants whose stock is at or below the threshold.',
-      inputSchema: LowStockInputSchema,
-      annotations: {
-        readOnlyHint: true,
-        destructiveHint: false,
-        idempotentHint: true,
-        openWorldHint: false,
+  if (includeAdminTools) {
+    server.registerTool(
+      'get_low_stock_products',
+      {
+        title: 'Get Low Stock Products (Admin)',
+        description:
+          'Admin-only tool to inspect products and active variants whose stock is at or below the threshold.',
+        inputSchema: LowStockInputSchema,
+        annotations: {
+          readOnlyHint: true,
+          destructiveHint: false,
+          idempotentHint: true,
+          openWorldHint: false,
+        },
       },
-    },
-    async (args: z.infer<typeof LowStockInputSchema>, ctx: ServerContext) => {
-      try {
-        requireAdminPrincipal(ctx);
-        await enforceContextRateLimit(ctx, 'admin');
-        const result = await getLowStockProductsService(args);
-        return toToolSuccessResult(result);
-      } catch (err) {
-        return toToolErrorResult(err, 'get_low_stock_products');
+      async (args: z.infer<typeof LowStockInputSchema>, ctx: ServerContext) => {
+        try {
+          requireAdminPrincipal(ctx);
+          await enforceContextRateLimit(ctx, 'admin');
+          const result = await getLowStockProductsService(args);
+          return toToolSuccessResult(result);
+        } catch (err) {
+          return toToolErrorResult(err, 'get_low_stock_products');
+        }
       }
-    }
-  );
+    );
+  }
 }
-

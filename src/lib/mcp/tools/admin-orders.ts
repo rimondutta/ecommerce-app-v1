@@ -41,7 +41,7 @@ export function registerAdminOrderTools(server: McpServer): void {
     },
     async (args: z.infer<typeof AdminListOrdersInputSchema>, ctx: ServerContext) => {
       try {
-        requireAdminPrincipal(ctx);
+        requireAdminPrincipal(ctx, 'mcp:admin:orders');
         await enforceContextRateLimit(ctx, 'admin');
         return toToolSuccessResult(await adminListOrdersService(args));
       } catch (err) {
@@ -61,7 +61,7 @@ export function registerAdminOrderTools(server: McpServer): void {
     },
     async (args: z.infer<typeof AdminSearchOrdersInputSchema>, ctx: ServerContext) => {
       try {
-        requireAdminPrincipal(ctx);
+        requireAdminPrincipal(ctx, 'mcp:admin:orders');
         await enforceContextRateLimit(ctx, 'admin');
         return toToolSuccessResult(await adminSearchOrdersService(args));
       } catch (err) {
@@ -80,7 +80,7 @@ export function registerAdminOrderTools(server: McpServer): void {
     },
     async (args: z.infer<typeof AdminGetPendingOrdersInputSchema>, ctx: ServerContext) => {
       try {
-        requireAdminPrincipal(ctx);
+        requireAdminPrincipal(ctx, 'mcp:admin:orders');
         await enforceContextRateLimit(ctx, 'admin');
         return toToolSuccessResult(await adminGetPendingOrdersService(args));
       } catch (err) {
@@ -100,7 +100,7 @@ export function registerAdminOrderTools(server: McpServer): void {
     },
     async (args: z.infer<typeof OrderIdInputSchema>, ctx: ServerContext) => {
       try {
-        requireAdminPrincipal(ctx);
+        requireAdminPrincipal(ctx, 'mcp:admin:orders');
         await enforceContextRateLimit(ctx, 'admin');
         return toToolSuccessResult(await adminGetOrderService(args));
       } catch (err) {
@@ -119,7 +119,7 @@ export function registerAdminOrderTools(server: McpServer): void {
     },
     async (args: z.infer<typeof OrderIdInputSchema>, ctx: ServerContext) => {
       try {
-        requireAdminPrincipal(ctx);
+        requireAdminPrincipal(ctx, 'mcp:admin:orders');
         await enforceContextRateLimit(ctx, 'admin');
         return toToolSuccessResult(await adminGetOrderService(args));
       } catch (err) {
@@ -138,7 +138,7 @@ export function registerAdminOrderTools(server: McpServer): void {
     },
     async (args: z.infer<typeof OrderIdInputSchema>, ctx: ServerContext) => {
       try {
-        requireAdminPrincipal(ctx);
+        requireAdminPrincipal(ctx, 'mcp:admin:orders');
         await enforceContextRateLimit(ctx, 'admin');
         return toToolSuccessResult(await adminGetOrderHistoryService(args));
       } catch (err) {
@@ -157,7 +157,7 @@ export function registerAdminOrderTools(server: McpServer): void {
     },
     async (args: z.infer<typeof AdminAnalyticsRangeInputSchema>, ctx: ServerContext) => {
       try {
-        requireAdminPrincipal(ctx);
+        requireAdminPrincipal(ctx, 'mcp:admin:orders');
         await enforceContextRateLimit(ctx, 'admin');
         return toToolSuccessResult(await adminOrderStatisticsService(args));
       } catch (err) {
@@ -177,7 +177,7 @@ export function registerAdminOrderTools(server: McpServer): void {
     },
     async (args: z.infer<typeof AdminUpdateOrderStatusInputSchema>, ctx: ServerContext) => {
       try {
-        const principal = requireAdminPrincipal(ctx);
+        const principal = requireAdminPrincipal(ctx, 'mcp:admin:orders');
         await enforceContextRateLimit(ctx, 'admin');
         return toToolSuccessResult(await adminUpdateOrderStatusService(principal, args));
       } catch (err) {
@@ -196,7 +196,7 @@ export function registerAdminOrderTools(server: McpServer): void {
     },
     async (args: z.infer<typeof AdminOrderTransitionInputSchema>, ctx: ServerContext) => {
       try {
-        const principal = requireAdminPrincipal(ctx);
+        const principal = requireAdminPrincipal(ctx, 'mcp:admin:orders');
         await enforceContextRateLimit(ctx, 'admin');
         return toToolSuccessResult(await adminConfirmOrderService(principal, args));
       } catch (err) {
@@ -215,7 +215,7 @@ export function registerAdminOrderTools(server: McpServer): void {
     },
     async (args: z.infer<typeof AdminOrderTransitionInputSchema>, ctx: ServerContext) => {
       try {
-        const principal = requireAdminPrincipal(ctx);
+        const principal = requireAdminPrincipal(ctx, 'mcp:admin:orders');
         await enforceContextRateLimit(ctx, 'admin');
         return toToolSuccessResult(await adminProcessOrderService(principal, args));
       } catch (err) {
@@ -234,7 +234,7 @@ export function registerAdminOrderTools(server: McpServer): void {
     },
     async (args: z.infer<typeof AdminShipOrderInputSchema>, ctx: ServerContext) => {
       try {
-        const principal = requireAdminPrincipal(ctx);
+        const principal = requireAdminPrincipal(ctx, 'mcp:admin:orders');
         await enforceContextRateLimit(ctx, 'admin');
         return toToolSuccessResult(await adminShipOrderService(principal, args));
       } catch (err) {
@@ -254,7 +254,7 @@ export function registerAdminOrderTools(server: McpServer): void {
     },
     async (args: z.infer<typeof AdminDeliverOrderInputSchema>, ctx: ServerContext) => {
       try {
-        const principal = requireAdminPrincipal(ctx);
+        const principal = requireAdminPrincipal(ctx, 'mcp:admin:orders');
         await enforceContextRateLimit(ctx, 'admin');
         return toToolSuccessResult(await adminDeliverOrderService(principal, args));
       } catch (err) {
@@ -274,7 +274,7 @@ export function registerAdminOrderTools(server: McpServer): void {
     },
     async (args: z.infer<typeof CancelOrderInputSchema>, ctx: ServerContext) => {
       try {
-        const principal = requireAdminPrincipal(ctx);
+        const principal = requireAdminPrincipal(ctx, 'mcp:admin:orders');
         await enforceContextRateLimit(ctx, 'admin');
         return toToolSuccessResult(await adminCancelOrderService(principal, args));
       } catch (err) {

@@ -5,13 +5,16 @@ import dbConnect from '@/lib/db';
 import Order from '@/models/Order';
 import Cart from '@/models/Cart';
 import User from '@/models/User';
+import Settings from '@/models/Settings';
 import IdempotencyKey from '@/models/IdempotencyKey';
 import AuditLog from '@/models/AuditLog';
 import { createStoreOrder, restoreOrderInventory } from '@/lib/orderService';
+import { calculateOrderPricing } from '@/lib/pricing';
 import { getCourierTrackingUrl, getTrackingSteps } from '@/lib/courier';
 import type { McpPrincipal } from '@/lib/mcp/context';
 import {
   CreateOrderInputSchema,
+  PreviewOrderInputSchema,
   CustomerOrdersListInputSchema,
   OrderIdInputSchema,
   TrackOrderInputSchema,
@@ -316,6 +319,105 @@ export async function trackOrderService(
   };
 }
 
+export async function previewOrderService(
+  principal: McpPrincipal,
+  rawInput: z.infer<typeof PreviewOrderInputSchema>
+) {
+  await dbConnect();
+  const input = PreviewOrderInputSchema.parse(rawInput);
+
+  let resolvedItems = input.items ?? [];
+  if (input.useCart) {
+    const cart = (await Cart.findOne({
+      user: new mongoose.Types.ObjectId(principal.userId),
+    }).lean()) as {
+      items?: Array<{
+        product: mongoose.Types.ObjectId;
+        variantId?: mongoose.Types.ObjectId | null;
+        quantity: number;
+        variantOptions?: Map<string, string> | Record<string, string>;
+      }>;
+    } | null;
+
+    if (!cart || !cart.items || cart.items.length === 0) {
+      throw new McpDomainError('INVALID_INPUT', 'Your cart is empty.', 400);
+    }
+    resolvedItems = cart.items.map((item) => ({
+      productId: String(item.product),
+      variantId: item.variantId ? String(item.variantId) : undefined,
+      quantity: item.quantity,
+      variantOptions:
+        item.variantOptions instanceof Map
+          ? Object.fromEntries((item.variantOptions as Map<string, string>).entries())
+          : item.variantOptions,
+    }));
+  }
+
+  if (resolvedItems.length === 0) {
+    throw new McpDomainError(
+      'INVALID_INPUT',
+      'Provide either items[] or set useCart=true to preview an order.',
+      400
+    );
+  }
+
+  const [pricing, settingsDoc] = await Promise.all([
+    calculateOrderPricing({
+      items: resolvedItems,
+      shippingZone: input.shippingZone,
+      couponCode: input.couponCode,
+    }),
+    Settings.findOne({ key: 'global' }).select('paymentMethods').lean() as Promise<{
+      paymentMethods?: Record<string, { enabled?: boolean; label?: string }>;
+    } | null>,
+  ]);
+
+  const pmSettings = settingsDoc?.paymentMethods;
+  const codEnabled = pmSettings?.cod?.enabled ?? true;
+  const bkashEnabled = pmSettings?.bkash?.enabled ?? false;
+  const enabledPaymentMethods = [
+    ...(codEnabled ? ['cod'] : []),
+    ...(bkashEnabled ? ['bkash'] : []),
+  ];
+
+  if (
+    (input.paymentMethod === 'cod' && !codEnabled) ||
+    (input.paymentMethod === 'bkash' && !bkashEnabled)
+  ) {
+    throw new McpDomainError(
+      'PAYMENT_VERIFICATION_FAILED',
+      `Payment method "${input.paymentMethod}" is currently disabled. Available methods: ${enabledPaymentMethods.join(', ') || 'none'}.`,
+      400
+    );
+  }
+
+  return {
+    previewOnly: true,
+    orderPlaced: false,
+    requiresConfirmation: true,
+    currency: 'BDT',
+    items: pricing.items.map((item) => ({
+      productId: item.productId,
+      variantId: item.variantId ? String(item.variantId) : null,
+      title: sanitizeUntrustedCatalogText(item.title, 180),
+      quantity: item.quantity,
+      unitPrice: item.price,
+      lineTotal: item.price * item.quantity,
+    })),
+    shippingZone: pricing.shippingZone,
+    deliveryDetails: input.shippingAddress || null,
+    paymentMethod: input.paymentMethod,
+    enabledPaymentMethods,
+    couponCode: pricing.couponCode || null,
+    subtotal: pricing.subtotal,
+    discountTotal: pricing.discountAmount,
+    shippingTotal: pricing.shippingCost,
+    grandTotal: pricing.totalAmount,
+    confirmationPrompt:
+      'Review items, quantities, delivery details, total price, and payment method above. Call create_order with confirmOrder=true and an idempotencyKey only after the customer explicitly confirms.',
+  };
+}
+
 export async function createMcpOrderService(
   principal: McpPrincipal,
   rawInput: z.infer<typeof CreateOrderInputSchema>
@@ -323,10 +425,18 @@ export async function createMcpOrderService(
   await dbConnect();
   const input = CreateOrderInputSchema.parse(rawInput);
 
-  if (input.paymentMethod === 'card' || input.paymentMethod === 'bkash') {
+  if (!input.confirmOrder) {
+    throw new McpDomainError(
+      'CONFIRMATION_REQUIRED',
+      'Explicit customer confirmation is required before placing an order. Show the preview_order summary first and call create_order with confirmOrder=true only after the customer confirms.',
+      400
+    );
+  }
+
+  if (input.paymentMethod === 'bkash') {
     throw new McpDomainError(
       'PAYMENT_VERIFICATION_FAILED',
-      'Online card/bKash payments require interactive storefront checkout payment confirmation. MCP orders currently support Cash on Delivery ("cod").',
+      'bKash payment requires interactive payment confirmation on the ToyHourse checkout page. MCP orders currently support Cash on Delivery ("cod").',
       402
     );
   }

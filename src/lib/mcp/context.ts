@@ -2,23 +2,56 @@ import type { AuthInfo, ServerContext } from '@modelcontextprotocol/server';
 import { McpDomainError } from '@/lib/mcp/errors';
 import { enforceMcpToolRateLimit, type McpRateTier } from '@/lib/mcp/rate-limit';
 
-export type McpScope =
+export type McpServerTarget = 'admin' | 'customer' | 'legacy';
+
+export type AdminMcpScope =
+  | 'mcp:admin'
+  | 'mcp:admin:products'
+  | 'mcp:admin:orders'
+  | 'mcp:admin:inventory'
+  | 'mcp:admin:customers'
+  | 'mcp:admin:analytics';
+
+export type CustomerMcpScope =
+  | 'mcp:customer'
+  | 'mcp:customer:profile'
+  | 'mcp:customer:cart'
+  | 'mcp:customer:orders'
   | 'mcp:read'
   | 'mcp:cart'
-  | 'mcp:orders'
-  | 'mcp:admin';
+  | 'mcp:orders';
+
+export type McpScope = AdminMcpScope | CustomerMcpScope;
+
+export const ADMIN_MCP_SCOPES: readonly AdminMcpScope[] = [
+  'mcp:admin',
+  'mcp:admin:products',
+  'mcp:admin:orders',
+  'mcp:admin:inventory',
+  'mcp:admin:customers',
+  'mcp:admin:analytics',
+];
+
+export const CUSTOMER_MCP_SCOPES: readonly CustomerMcpScope[] = [
+  'mcp:customer',
+  'mcp:customer:profile',
+  'mcp:customer:cart',
+  'mcp:customer:orders',
+];
 
 export const CUSTOMER_SCOPES: readonly McpScope[] = [
+  'mcp:customer',
+  'mcp:customer:profile',
+  'mcp:customer:cart',
+  'mcp:customer:orders',
   'mcp:read',
   'mcp:cart',
   'mcp:orders',
 ];
 
 export const ALL_MCP_SCOPES: readonly McpScope[] = [
-  'mcp:read',
-  'mcp:cart',
-  'mcp:orders',
-  'mcp:admin',
+  ...CUSTOMER_SCOPES,
+  ...ADMIN_MCP_SCOPES,
 ];
 
 export interface McpPrincipal {
@@ -29,18 +62,38 @@ export interface McpPrincipal {
   scopes: McpScope[];
   clientId: string;
   tokenJti: string;
-  authMethod: 'oauth_jwt' | 'admin_session_token';
+  serverTarget: McpServerTarget;
+  authMethod: 'oauth_jwt' | 'admin_session_token' | 'customer_otp_token';
 }
 
-export interface McpRequestStateContext {
-  principal: McpPrincipal | null;
-  clientIp: string;
+const CUSTOMER_SCOPE_EQUIVALENTS: Record<string, string[]> = {
+  'mcp:read': ['mcp:read', 'mcp:customer', 'mcp:customer:profile'],
+  'mcp:customer': ['mcp:customer', 'mcp:read'],
+  'mcp:customer:profile': ['mcp:customer:profile', 'mcp:customer', 'mcp:read'],
+  'mcp:cart': ['mcp:cart', 'mcp:customer:cart', 'mcp:customer'],
+  'mcp:customer:cart': ['mcp:customer:cart', 'mcp:cart', 'mcp:customer'],
+  'mcp:orders': ['mcp:orders', 'mcp:customer:orders', 'mcp:customer'],
+  'mcp:customer:orders': ['mcp:customer:orders', 'mcp:orders', 'mcp:customer'],
+};
+
+const ADMIN_SCOPE_EQUIVALENTS: Record<string, string[]> = {
+  'mcp:admin': ['mcp:admin'],
+  'mcp:admin:products': ['mcp:admin:products', 'mcp:admin'],
+  'mcp:admin:orders': ['mcp:admin:orders', 'mcp:admin'],
+  'mcp:admin:inventory': ['mcp:admin:inventory', 'mcp:admin'],
+  'mcp:admin:customers': ['mcp:admin:customers', 'mcp:admin'],
+  'mcp:admin:analytics': ['mcp:admin:analytics', 'mcp:admin'],
+};
+
+export function principalHasScope(principal: McpPrincipal, requiredScope: McpScope): boolean {
+  if (requiredScope.startsWith('mcp:admin')) {
+    const accepted = ADMIN_SCOPE_EQUIVALENTS[requiredScope] || [requiredScope];
+    return accepted.some((s) => principal.scopes.includes(s as McpScope));
+  }
+  const accepted = CUSTOMER_SCOPE_EQUIVALENTS[requiredScope] || [requiredScope];
+  return accepted.some((s) => principal.scopes.includes(s as McpScope));
 }
 
-/**
- * Extracts verified MCP principal strictly from server-validated AuthInfo.
- * Never trusts AI arguments, userId inputs, or client-asserted roles.
- */
 export function getPrincipalFromServerContext(ctx?: ServerContext): McpPrincipal | null {
   const authInfo = ctx?.http?.authInfo as AuthInfo | undefined;
   const principal = authInfo?.extra?.principal as McpPrincipal | undefined;
@@ -68,12 +121,15 @@ export async function enforceContextRateLimit(
   tier: McpRateTier
 ): Promise<void> {
   const principal = getPrincipalFromServerContext(ctx);
-  const key = principal ? `user:${principal.userId}` : `ip:${getClientIpFromServerContext(ctx)}`;
+  const serverPrefix = principal?.serverTarget || 'mcp';
+  const key = principal
+    ? `${serverPrefix}:user:${principal.userId}`
+    : `${serverPrefix}:ip:${getClientIpFromServerContext(ctx)}`;
   await enforceMcpToolRateLimit(key, tier);
 }
 
 /**
- * Requires a verified authenticated principal and optionally checks for an OAuth scope.
+ * Requires a verified authenticated principal and checks required scope (with alias support).
  */
 export function requireAuthenticatedPrincipal(
   ctx?: ServerContext,
@@ -88,7 +144,7 @@ export function requireAuthenticatedPrincipal(
     );
   }
 
-  if (requiredScope && !principal.scopes.includes(requiredScope)) {
+  if (requiredScope && !principalHasScope(principal, requiredScope)) {
     throw new McpDomainError(
       'FORBIDDEN',
       `Missing required OAuth scope "${requiredScope}".`,
@@ -101,21 +157,38 @@ export function requireAuthenticatedPrincipal(
 }
 
 /**
- * Requires an authenticated customer (or admin acting in their own customer context).
+ * Requires an authenticated customer (rejects admin-only serverTarget tokens cross-posted to Customer MCP).
  */
 export function requireCustomerPrincipal(
   ctx?: ServerContext,
-  requiredScope: McpScope = 'mcp:read'
+  requiredScope: McpScope = 'mcp:customer'
 ): McpPrincipal {
-  return requireAuthenticatedPrincipal(ctx, requiredScope);
+  const principal = requireAuthenticatedPrincipal(ctx, requiredScope);
+  if (principal.serverTarget === 'admin') {
+    throw new McpDomainError(
+      'FORBIDDEN',
+      'Admin MCP tokens cannot be used on the Customer MCP server.',
+      403
+    );
+  }
+  return principal;
 }
 
 /**
- * Strictly requires an active administrator or manager with the `mcp:admin` scope.
- * Privilege check comes solely from verified server principal synced with MongoDB.
+ * Strictly requires an active administrator or manager authenticated on the Admin MCP audience.
  */
-export function requireAdminPrincipal(ctx?: ServerContext): McpPrincipal {
-  const principal = requireAuthenticatedPrincipal(ctx, 'mcp:admin');
+export function requireAdminPrincipal(
+  ctx?: ServerContext,
+  requiredScope: AdminMcpScope = 'mcp:admin'
+): McpPrincipal {
+  const principal = requireAuthenticatedPrincipal(ctx, requiredScope);
+  if (principal.serverTarget === 'customer') {
+    throw new McpDomainError(
+      'FORBIDDEN',
+      'Customer MCP tokens cannot access Administrator tools.',
+      403
+    );
+  }
   if (principal.role !== 'admin' && principal.role !== 'manager') {
     throw new McpDomainError(
       'FORBIDDEN',
