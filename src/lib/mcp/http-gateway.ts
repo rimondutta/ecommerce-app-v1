@@ -7,14 +7,16 @@ import {
   type McpHttpHandler,
 } from '@modelcontextprotocol/server';
 import type { McpServerTarget } from '@/lib/mcp/context';
-import { authenticateMcpHttpRequest } from '@/lib/mcp/auth';
-import { getProtectedResourceMetadataUrlForRequest } from '@/lib/mcp/oauth';
+import { authenticateMcpHttpRequest, getAuthFailureCategory } from '@/lib/mcp/auth';
+import { getOrCreateCorrelationId, logMcpDiagnostic } from '@/lib/mcp/diagnostics';
+import { getMcpPathForTarget, getProtectedResourceMetadataUrlForRequest } from '@/lib/mcp/oauth';
 import { checkMcpRateLimit } from '@/lib/mcp/rate-limit';
 import { getClientIp } from '@/lib/ratelimit';
 import { logger } from '@/lib/logger';
 
 function applyMcpHeaders(
   headers: Headers,
+  correlationId: string,
   rateLimit?: { limit: number; remaining: number; reset: number }
 ): void {
   headers.set('Access-Control-Allow-Origin', '*');
@@ -25,11 +27,12 @@ function applyMcpHeaders(
   );
   headers.set(
     'Access-Control-Expose-Headers',
-    'Mcp-Session-Id, WWW-Authenticate, X-RateLimit-Limit, X-RateLimit-Remaining, X-RateLimit-Reset'
+    'Mcp-Session-Id, WWW-Authenticate, X-Correlation-Id, X-RateLimit-Limit, X-RateLimit-Remaining, X-RateLimit-Reset'
   );
   headers.set('Cache-Control', 'private, no-store');
   headers.set('Vary', 'Authorization, Origin');
   headers.set('X-Content-Type-Options', 'nosniff');
+  headers.set('X-Correlation-Id', correlationId);
 
   if (rateLimit) {
     headers.set('X-RateLimit-Limit', String(rateLimit.limit));
@@ -40,10 +43,11 @@ function applyMcpHeaders(
 
 function finalizeResponse(
   res: Response,
+  correlationId: string,
   rateLimit?: { limit: number; remaining: number; reset: number }
 ): Response {
   const headers = new Headers(res.headers);
-  applyMcpHeaders(headers, rateLimit);
+  applyMcpHeaders(headers, correlationId, rateLimit);
   return new Response(res.body, {
     status: res.status,
     statusText: res.statusText,
@@ -67,9 +71,55 @@ function extractCalledToolNames(parsedBody: unknown): string[] {
   return names;
 }
 
+function extractJsonRpcMethod(parsedBody: unknown): string | undefined {
+  if (parsedBody && typeof parsedBody === 'object' && !Array.isArray(parsedBody)) {
+    const m = (parsedBody as Record<string, unknown>).method;
+    if (typeof m === 'string') return m;
+  }
+  if (Array.isArray(parsedBody) && parsedBody.length > 0) {
+    return `batch(${parsedBody.length})`;
+  }
+  return undefined;
+}
+
+async function maybeUnwrapSseForJsonClient(res: Response, unwrapToJson: boolean): Promise<Response> {
+  if (!unwrapToJson) return res;
+  const contentType = res.headers.get('content-type') || '';
+  if (!contentType.includes('text/event-stream') || !res.body) {
+    return res;
+  }
+  const text = await res.text();
+  const dataLines = text
+    .split(/\r?\n/)
+    .filter((line) => line.startsWith('data: '))
+    .map((line) => line.slice(6).trim())
+    .filter(Boolean);
+
+  if (dataLines.length === 0) {
+    return new Response(null, { status: res.status, statusText: res.statusText, headers: res.headers });
+  }
+
+  const parsedPayloads = dataLines.map((line) => {
+    try {
+      return JSON.parse(line);
+    } catch {
+      return line;
+    }
+  });
+  const bodyObj = parsedPayloads.length === 1 ? parsedPayloads[0] : parsedPayloads;
+  const headers = new Headers(res.headers);
+  headers.set('Content-Type', 'application/json');
+  headers.delete('Content-Length');
+  return new Response(JSON.stringify(bodyObj), {
+    status: res.status,
+    statusText: res.statusText,
+    headers,
+  });
+}
+
 export function createMcpOptionsResponse(): Response {
   const res = new NextResponse(null, { status: 204 });
-  applyMcpHeaders(res.headers);
+  applyMcpHeaders(res.headers, getOrCreateCorrelationId());
   res.headers.set('Access-Control-Max-Age', '86400');
   return res;
 }
@@ -104,6 +154,9 @@ export async function executeMcpHttpGateway(opts: {
   isForbiddenToolForPrincipal: (toolName: string, authInfo: AuthInfo) => boolean;
 }): Promise<Response> {
   const { request, serverTarget, handler, maxBodyBytes } = opts;
+  const startMs = Date.now();
+  const correlationId = getOrCreateCorrelationId(request);
+  const endpoint = getMcpPathForTarget(serverTarget);
   const ip = getClientIp(request);
   const resourceMetadataUrl = getProtectedResourceMetadataUrlForRequest(request, serverTarget);
 
@@ -111,8 +164,20 @@ export async function executeMcpHttpGateway(opts: {
   try {
     authInfo = await authenticateMcpHttpRequest(request, serverTarget);
   } catch (err) {
+    const failureCategory = getAuthFailureCategory(err);
     const challenge = bearerAuthChallengeResponse(err, { resourceMetadataUrl });
-    return finalizeResponse(challenge);
+    logMcpDiagnostic({
+      correlationId,
+      httpMethod: request.method,
+      endpoint,
+      httpStatus: challenge.status,
+      durationMs: Date.now() - startMs,
+      serverTarget,
+      authOutcome: 'rejected',
+      failureCategory,
+      authorizationResult: 'denied',
+    });
+    return finalizeResponse(challenge, correlationId);
   }
 
   if (!authInfo && shouldRequireAuthAllMcpRequests(serverTarget, opts.requireAuthAllRequests)) {
@@ -120,7 +185,18 @@ export async function executeMcpHttpGateway(opts: {
       new OAuthError(OAuthErrorCode.InvalidToken, 'Authentication required'),
       { resourceMetadataUrl }
     );
-    return finalizeResponse(challenge);
+    logMcpDiagnostic({
+      correlationId,
+      httpMethod: request.method,
+      endpoint,
+      httpStatus: challenge.status,
+      durationMs: Date.now() - startMs,
+      serverTarget,
+      authOutcome: 'anonymous',
+      failureCategory: 'MISSING_BEARER_TOKEN',
+      authorizationResult: 'challenge',
+    });
+    return finalizeResponse(challenge, correlationId);
   }
 
   const rlIdentifier = authInfo?.extra?.principal
@@ -141,19 +217,42 @@ export async function executeMcpHttpGateway(opts: {
       },
       { status: 429 }
     );
-    applyMcpHeaders(res.headers, rl);
+    applyMcpHeaders(res.headers, correlationId, rl);
     res.headers.set('Retry-After', String(rl.retryAfter));
+    logMcpDiagnostic({
+      correlationId,
+      httpMethod: request.method,
+      endpoint,
+      httpStatus: 429,
+      durationMs: Date.now() - startMs,
+      serverTarget,
+      authOutcome: authInfo ? 'authenticated' : 'anonymous',
+      failureCategory: 'RATE_LIMITED',
+      authorizationResult: 'denied',
+    });
     return res;
   }
 
   let parsedBody: unknown;
   let forwardRequest = request;
+  let jsonRpcMethod: string | undefined;
+  let unwrapSseToJson = false;
 
   if (request.method === 'POST') {
     const contentLengthHeader = request.headers.get('content-length');
     if (contentLengthHeader) {
       const declaredSize = Number(contentLengthHeader);
       if (Number.isFinite(declaredSize) && declaredSize > maxBodyBytes) {
+        logMcpDiagnostic({
+          correlationId,
+          httpMethod: request.method,
+          endpoint,
+          httpStatus: 413,
+          durationMs: Date.now() - startMs,
+          serverTarget,
+          authOutcome: authInfo ? 'authenticated' : 'anonymous',
+          failureCategory: 'PAYLOAD_TOO_LARGE',
+        });
         return finalizeResponse(
           NextResponse.json(
             {
@@ -163,6 +262,7 @@ export async function executeMcpHttpGateway(opts: {
             },
             { status: 413 }
           ),
+          correlationId,
           rl
         );
       }
@@ -170,6 +270,16 @@ export async function executeMcpHttpGateway(opts: {
 
     const rawText = await request.text();
     if (Buffer.byteLength(rawText, 'utf8') > maxBodyBytes) {
+      logMcpDiagnostic({
+        correlationId,
+        httpMethod: request.method,
+        endpoint,
+        httpStatus: 413,
+        durationMs: Date.now() - startMs,
+        serverTarget,
+        authOutcome: authInfo ? 'authenticated' : 'anonymous',
+        failureCategory: 'PAYLOAD_TOO_LARGE',
+      });
       return finalizeResponse(
         NextResponse.json(
           {
@@ -179,6 +289,7 @@ export async function executeMcpHttpGateway(opts: {
           },
           { status: 413 }
         ),
+        correlationId,
         rl
       );
     }
@@ -188,14 +299,37 @@ export async function executeMcpHttpGateway(opts: {
     } catch {
       parsedBody = undefined;
     }
+    jsonRpcMethod = extractJsonRpcMethod(parsedBody);
+
+    // Ensure Streamable HTTP compatibility for MCP clients that send `Accept: application/json`,
+    // `Accept: */*`, or omit `Accept` on JSON-RPC POST / notifications/initialized calls.
+    const rawAccept = request.headers.get('accept') || '';
+    const clientWantsSse = /\btext\/event-stream\b/i.test(rawAccept);
+    const clientAcceptsJsonOrAny =
+      !rawAccept.trim() || /\bapplication\/json\b/i.test(rawAccept) || /\*\/\*/.test(rawAccept);
+    const forwardHeaders = new Headers(request.headers);
+    if (!clientWantsSse && clientAcceptsJsonOrAny) {
+      forwardHeaders.set('accept', 'application/json, text/event-stream');
+      unwrapSseToJson = /\bapplication\/json\b/i.test(rawAccept) || !rawAccept.trim();
+    }
 
     forwardRequest = new Request(request.url, {
       method: request.method,
-      headers: request.headers,
+      headers: forwardHeaders,
       body: rawText,
     });
 
     if (Array.isArray(parsedBody) && parsedBody.length > 10) {
+      logMcpDiagnostic({
+        correlationId,
+        httpMethod: request.method,
+        endpoint,
+        httpStatus: 400,
+        durationMs: Date.now() - startMs,
+        serverTarget,
+        authOutcome: authInfo ? 'authenticated' : 'anonymous',
+        jsonRpcMethod,
+      });
       return finalizeResponse(
         NextResponse.json(
           {
@@ -205,6 +339,7 @@ export async function executeMcpHttpGateway(opts: {
           },
           { status: 400 }
         ),
+        correlationId,
         rl
       );
     }
@@ -219,7 +354,19 @@ export async function executeMcpHttpGateway(opts: {
           ),
           { resourceMetadataUrl }
         );
-        return finalizeResponse(challenge, rl);
+        logMcpDiagnostic({
+          correlationId,
+          httpMethod: request.method,
+          endpoint,
+          httpStatus: challenge.status,
+          durationMs: Date.now() - startMs,
+          serverTarget,
+          authOutcome: 'anonymous',
+          failureCategory: 'MISSING_BEARER_TOKEN',
+          authorizationResult: 'challenge',
+          jsonRpcMethod: `tools/call:${calledTool}`,
+        });
+        return finalizeResponse(challenge, correlationId, rl);
       }
 
       if (authInfo && opts.isForbiddenToolForPrincipal(calledTool, authInfo)) {
@@ -229,6 +376,18 @@ export async function executeMcpHttpGateway(opts: {
           userId: principal?.userId,
           role: principal?.role,
           ip,
+        });
+        logMcpDiagnostic({
+          correlationId,
+          httpMethod: request.method,
+          endpoint,
+          httpStatus: 403,
+          durationMs: Date.now() - startMs,
+          serverTarget,
+          authOutcome: 'authenticated',
+          failureCategory: 'INSUFFICIENT_ROLE',
+          authorizationResult: 'denied',
+          jsonRpcMethod: `tools/call:${calledTool}`,
         });
         const reqId =
           parsedBody && typeof parsedBody === 'object' && !Array.isArray(parsedBody) && 'id' in parsedBody
@@ -258,6 +417,7 @@ export async function executeMcpHttpGateway(opts: {
             },
             { status: 403 }
           ),
+          correlationId,
           rl
         );
       }
@@ -265,13 +425,36 @@ export async function executeMcpHttpGateway(opts: {
   }
 
   try {
-    const mcpResponse = await handler.fetch(forwardRequest, {
+    const rawMcpResponse = await handler.fetch(forwardRequest, {
       authInfo,
       ...(parsedBody !== undefined ? { parsedBody } : {}),
     });
-    return finalizeResponse(mcpResponse, rl);
+    const mcpResponse = await maybeUnwrapSseForJsonClient(rawMcpResponse, unwrapSseToJson);
+    logMcpDiagnostic({
+      correlationId,
+      httpMethod: request.method,
+      endpoint,
+      httpStatus: mcpResponse.status,
+      durationMs: Date.now() - startMs,
+      serverTarget,
+      authOutcome: authInfo ? 'authenticated' : 'anonymous',
+      authorizationResult: mcpResponse.status < 400 ? 'allowed' : 'denied',
+      jsonRpcMethod,
+    });
+    return finalizeResponse(mcpResponse, correlationId, rl);
   } catch (err) {
     logger.error(`[MCP Route:${serverTarget}] Unhandled transport error`, err);
+    logMcpDiagnostic({
+      correlationId,
+      httpMethod: request.method,
+      endpoint,
+      httpStatus: 500,
+      durationMs: Date.now() - startMs,
+      serverTarget,
+      authOutcome: authInfo ? 'authenticated' : 'anonymous',
+      failureCategory: 'INTERNAL_SERVER_ERROR',
+      jsonRpcMethod,
+    });
     return finalizeResponse(
       NextResponse.json(
         {
@@ -284,6 +467,7 @@ export async function executeMcpHttpGateway(opts: {
         },
         { status: 500 }
       ),
+      correlationId,
       rl
     );
   }

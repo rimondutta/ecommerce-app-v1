@@ -167,6 +167,30 @@ function isTrustedRequestHost(rawHost: string): boolean {
   return false;
 }
 
+export function canonicalizeOriginUrl(rawUrl: string): string {
+  const parsed = new URL(rawUrl.trim());
+  parsed.hash = '';
+  parsed.search = '';
+  parsed.pathname = '/';
+  return parsed.origin.replace(/\/+$/, '').toLowerCase();
+}
+
+export function canonicalizeMcpResourceUrl(rawUrl: string): string | null {
+  try {
+    const parsed = new URL(rawUrl.trim());
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+      return null;
+    }
+    if (parsed.hash || parsed.search || parsed.username || parsed.password) {
+      return null;
+    }
+    const cleanPath = parsed.pathname.replace(/\/+$/, '') || '/';
+    return `${parsed.origin.toLowerCase()}${cleanPath === '/' ? '' : cleanPath}`;
+  } catch {
+    return null;
+  }
+}
+
 export function resolveCanonicalOrigin(req?: Request): string {
   const configured =
     cleanEnv(process.env.MCP_ISSUER_URL) ||
@@ -177,17 +201,58 @@ export function resolveCanonicalOrigin(req?: Request): string {
     const url = new URL(req.url);
     const forwardedHost = req.headers.get('x-forwarded-host')?.split(',')[0]?.trim();
     const headerHost = forwardedHost || req.headers.get('host')?.trim() || url.host;
-    const protoHeader = req.headers.get('x-forwarded-proto')?.split(',')[0]?.trim();
+    const protoHeader = req.headers
+      .get('x-forwarded-proto')
+      ?.split(',')[0]
+      ?.trim()
+      ?.toLowerCase();
+    const lowerHost = headerHost.toLowerCase();
+    const isLocalHost =
+      lowerHost.startsWith('localhost') ||
+      lowerHost.startsWith('127.0.0.1') ||
+      lowerHost.startsWith('[::1]');
     const proto =
-      protoHeader ||
-      (headerHost.startsWith('localhost') || headerHost.startsWith('127.0.0.1') ? 'http' : 'https');
+      protoHeader === 'http' || protoHeader === 'https'
+        ? protoHeader
+        : isLocalHost
+        ? 'http'
+        : 'https';
 
     if (headerHost && isTrustedRequestHost(headerHost)) {
-      return `${proto}://${headerHost}`.replace(/\/+$/, '');
+      try {
+        return canonicalizeOriginUrl(`${proto}://${headerHost}`);
+      } catch {
+        // Fall through to configured fallback
+      }
     }
   }
 
-  return (configured || 'https://toyhourse.shop').replace(/\/+$/, '');
+  try {
+    return canonicalizeOriginUrl(configured || 'https://toyhourse.shop');
+  } catch {
+    return 'https://toyhourse.shop';
+  }
+}
+
+/**
+ * Resolves the canonical Authorization Server origin so `issuer` stays consistent across
+ * `toyhourse.shop`, `www.toyhourse.shop`, and Vercel deployment proxies when `MCP_ISSUER_URL` is configured.
+ */
+export function resolveAuthorizationServerOrigin(req?: Request): string {
+  const requestOrigin = resolveCanonicalOrigin(req);
+  try {
+    const reqUrl = new URL(requestOrigin);
+    const hostname = reqUrl.hostname.toLowerCase();
+    const isLocal =
+      hostname === 'localhost' || hostname === '127.0.0.1' || hostname === '[::1]';
+    const configuredIssuer = cleanEnv(process.env.MCP_ISSUER_URL);
+    if (!isLocal && configuredIssuer) {
+      return canonicalizeOriginUrl(configuredIssuer);
+    }
+  } catch {
+    // Fallback to requestOrigin
+  }
+  return requestOrigin;
 }
 
 export function getMcpPathForTarget(serverTarget: McpServerTarget = 'legacy'): string {
@@ -197,28 +262,47 @@ export function getMcpPathForTarget(serverTarget: McpServerTarget = 'legacy'): s
 }
 
 export function getMcpResourceUrl(origin: string, serverTarget: McpServerTarget = 'legacy'): URL {
-  return new URL(`${origin.replace(/\/+$/, '')}${getMcpPathForTarget(serverTarget)}`);
+  return new URL(`${canonicalizeOriginUrl(origin)}${getMcpPathForTarget(serverTarget)}`);
 }
 
 export function getMcpIssuerUrl(origin: string, serverTarget: McpServerTarget = 'legacy'): string {
-  const cleanOrigin = origin.replace(/\/+$/, '');
+  const cleanOrigin = canonicalizeOriginUrl(origin);
   if (serverTarget === 'admin') return `${cleanOrigin}/api/mcp/admin`;
   if (serverTarget === 'customer') return `${cleanOrigin}/api/mcp/customer`;
   return cleanOrigin;
 }
 
 export function getEquivalentMcpOrigins(origin: string): string[] {
-  const clean = origin.replace(/\/+$/, '');
+  const origins = new Set<string>();
+  let clean: string;
+  try {
+    clean = canonicalizeOriginUrl(origin);
+  } catch {
+    clean = origin.replace(/\/+$/, '').toLowerCase();
+  }
+  origins.add(clean);
+
   try {
     const u = new URL(clean);
     const host = u.hostname.toLowerCase();
     if (host === 'toyhourse.shop' || host === 'www.toyhourse.shop') {
-      return ['https://toyhourse.shop', 'https://www.toyhourse.shop'];
+      origins.add('https://toyhourse.shop');
+      origins.add('https://www.toyhourse.shop');
     }
-    return [clean];
+    const configuredIssuer = cleanEnv(process.env.MCP_ISSUER_URL);
+    if (
+      configuredIssuer &&
+      host !== 'localhost' &&
+      host !== '127.0.0.1' &&
+      host !== '[::1]'
+    ) {
+      origins.add(canonicalizeOriginUrl(configuredIssuer));
+    }
   } catch {
-    return [clean];
+    // Ignore malformed optional origin values
   }
+
+  return Array.from(origins);
 }
 
 export function getEquivalentMcpIssuers(
@@ -241,9 +325,10 @@ export function isAllowedMcpResourceTarget(
   requestOrigin: string,
   serverTarget: McpServerTarget = 'legacy'
 ): boolean {
-  const cleanTarget = targetResource.replace(/\/+$/, '').toLowerCase();
+  const canonicalTarget = canonicalizeMcpResourceUrl(targetResource);
+  if (!canonicalTarget) return false;
   return getEquivalentMcpResourceUrls(requestOrigin, serverTarget).some(
-    (allowed) => allowed.toLowerCase() === cleanTarget
+    (allowed) => allowed.toLowerCase() === canonicalTarget
   );
 }
 
@@ -294,9 +379,13 @@ export function getMcpAuthorizationServerMetadata(
 
 export function getMcpProtectedResourceMetadata(
   origin: string,
-  serverTarget: McpServerTarget = 'legacy'
+  serverTarget: McpServerTarget = 'legacy',
+  authorizationServerOrigin?: string
 ): OAuthProtectedResourceMetadata {
-  const baseOrigin = origin.replace(/\/+$/, '');
+  const baseOrigin = canonicalizeOriginUrl(origin);
+  const asOrigin = authorizationServerOrigin
+    ? canonicalizeOriginUrl(authorizationServerOrigin)
+    : baseOrigin;
   const resourceServerUrl = getMcpResourceUrl(baseOrigin, serverTarget);
   const isLocalhost =
     resourceServerUrl.hostname === 'localhost' || resourceServerUrl.hostname === '127.0.0.1';
@@ -316,7 +405,7 @@ export function getMcpProtectedResourceMetadata(
       : 'ToyHourse E-Commerce MCP Server';
 
   return buildOAuthProtectedResourceMetadata({
-    oauthMetadata: getMcpAuthorizationServerMetadata(baseOrigin, serverTarget),
+    oauthMetadata: getMcpAuthorizationServerMetadata(asOrigin, serverTarget),
     resourceServerUrl,
     scopesSupported,
     resourceName,
@@ -805,6 +894,7 @@ export async function issueMcpAccessToken(params: {
   scopes: McpScope[];
   clientId: string;
   origin: string;
+  resource?: string;
   serverTarget?: McpServerTarget;
   authMethod: 'oauth_jwt' | 'admin_session_token' | 'customer_otp_token';
   ttlSeconds?: number;
@@ -839,7 +929,14 @@ export async function issueMcpAccessToken(params: {
 
   const jti = crypto.randomUUID();
   const issuer = getMcpIssuerUrl(params.origin, serverTarget);
-  const audience = getMcpResourceUrl(params.origin, serverTarget).href;
+  const canonicalRequestedResource = params.resource
+    ? canonicalizeMcpResourceUrl(params.resource)
+    : null;
+  const audience =
+    canonicalRequestedResource &&
+    isAllowedMcpResourceTarget(canonicalRequestedResource, params.origin, serverTarget)
+      ? canonicalRequestedResource
+      : getMcpResourceUrl(params.origin, serverTarget).href;
   const nowMs = Date.now();
   const nowSec = Math.floor(nowMs / 1000);
   const expiresAt = new Date((nowSec + ttl) * 1000);
@@ -982,6 +1079,9 @@ export async function createAuthorizationCode(params: {
     serverTarget,
     serverTarget === 'customer' ? false : Boolean(params.allowAdminScope)
   );
+  const canonicalResource =
+    canonicalizeMcpResourceUrl(params.resource) ||
+    params.resource.replace(/\/+$/, '').toLowerCase();
 
   await connectToDatabase();
   await McpOAuthCode.create({
@@ -990,7 +1090,7 @@ export async function createAuthorizationCode(params: {
     clientId: params.clientId,
     userId: params.userId,
     redirectUri: params.redirectUri,
-    resource: params.resource,
+    resource: canonicalResource,
     scopes,
     codeChallenge: params.codeChallenge,
     codeChallengeMethod: 'S256',
@@ -1059,10 +1159,14 @@ export async function exchangeAuthorizationCode(params: {
     throw new Error('invalid_grant');
   }
 
-  const expectedResource = getMcpResourceUrl(params.origin, serverTarget).href.replace(/\/+$/, '');
-  const codeResource = String(authCode.resource || expectedResource).replace(/\/+$/, '');
+  const expectedResource = getMcpResourceUrl(params.origin, serverTarget).href;
+  const codeResource =
+    canonicalizeMcpResourceUrl(String(authCode.resource || expectedResource)) || expectedResource;
   if (params.resource) {
-    const reqResource = params.resource.replace(/\/+$/, '');
+    const reqResource = canonicalizeMcpResourceUrl(params.resource);
+    if (!reqResource) {
+      throw new Error('invalid_target');
+    }
     if (
       reqResource !== codeResource &&
       !(
@@ -1116,6 +1220,7 @@ export async function exchangeAuthorizationCode(params: {
     scopes: finalScopes,
     clientId: params.clientId,
     origin: params.origin,
+    resource: codeResource,
     serverTarget,
     authMethod: 'oauth_jwt',
     tokenVersion: currentTokenVersion,
@@ -1239,9 +1344,14 @@ export async function exchangeRefreshToken(params: {
     throw new Error('invalid_target');
   }
 
-  const expectedResource = String(existing.resource || '').replace(/\/+$/, '');
+  const expectedResource =
+    canonicalizeMcpResourceUrl(String(existing.resource || '')) ||
+    getMcpResourceUrl(params.origin, serverTarget).href;
   if (params.resource) {
-    const reqResource = params.resource.replace(/\/+$/, '');
+    const reqResource = canonicalizeMcpResourceUrl(params.resource);
+    if (!reqResource) {
+      throw new Error('invalid_target');
+    }
     if (
       reqResource !== expectedResource &&
       !(
@@ -1302,6 +1412,7 @@ export async function exchangeRefreshToken(params: {
     scopes: finalScopes,
     clientId: params.clientId,
     origin: params.origin,
+    resource: expectedResource,
     serverTarget,
     authMethod: 'oauth_jwt',
     tokenVersion: dbTokenVersion,

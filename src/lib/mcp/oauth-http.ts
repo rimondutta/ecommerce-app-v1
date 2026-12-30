@@ -13,6 +13,7 @@ import {
   type McpServerTarget,
 } from '@/lib/mcp/context';
 import {
+  canonicalizeMcpResourceUrl,
   createAuthorizationCode,
   exchangeAuthorizationCode,
   exchangeRefreshToken,
@@ -27,11 +28,13 @@ import {
   getMcpSigningSecretBytes,
   isAllowedMcpResourceTarget,
   registerOAuthClient,
+  resolveAuthorizationServerOrigin,
   resolveCanonicalOrigin,
   resolveOAuthClient,
   revokeMcpToken,
   sanitizeScopesForServerTarget,
 } from '@/lib/mcp/oauth';
+import { getOrCreateCorrelationId, logMcpDiagnostic } from '@/lib/mcp/diagnostics';
 import { checkMcpRateLimit } from '@/lib/mcp/rate-limit';
 import { getClientIp } from '@/lib/ratelimit';
 
@@ -82,8 +85,8 @@ const AuthorizeQuerySchema = z.object({
     .trim()
     .regex(/^[A-Za-z0-9_-]{43,128}$/, 'Valid PKCE S256 code_challenge is required.'),
   code_challenge_method: z.literal('S256').default('S256'),
-  state: z.string().max(2048).optional(),
-  scope: z.string().max(500).optional(),
+  state: z.string().max(4096).optional(),
+  scope: z.string().max(2000).optional(),
   resource: z.string().url().optional(),
 });
 
@@ -137,7 +140,8 @@ async function parseFormOrJsonBody(req: Request): Promise<Record<string, string>
 
 export function handleProtectedResourceMetadata(req: Request, target: McpServerTarget) {
   const origin = resolveCanonicalOrigin(req);
-  const metadata = getMcpProtectedResourceMetadata(origin, target);
+  const asOrigin = resolveAuthorizationServerOrigin(req);
+  const metadata = getMcpProtectedResourceMetadata(origin, target, asOrigin);
   return NextResponse.json(metadata, {
     headers: {
       ...CORS_GET_HEADERS,
@@ -147,8 +151,8 @@ export function handleProtectedResourceMetadata(req: Request, target: McpServerT
 }
 
 export function handleAuthorizationServerMetadata(req: Request, target: McpServerTarget) {
-  const origin = resolveCanonicalOrigin(req);
-  const metadata = getMcpAuthorizationServerMetadata(origin, target);
+  const asOrigin = resolveAuthorizationServerOrigin(req);
+  const metadata = getMcpAuthorizationServerMetadata(asOrigin, target);
   return NextResponse.json(metadata, {
     headers: {
       ...CORS_GET_HEADERS,
@@ -197,11 +201,24 @@ export async function handleOAuthRegisterPost(req: Request, target: McpServerTar
 }
 
 export async function handleOAuthAuthorizeGet(req: Request, target: McpServerTarget) {
+  const startMs = Date.now();
+  const correlationId = getOrCreateCorrelationId(req);
+  const endpoint = `/api/mcp/${target === 'legacy' ? '' : `${target}/`}oauth/authorize`;
   const url = new URL(req.url);
   const rawParams = Object.fromEntries(url.searchParams.entries());
   const parsed = AuthorizeQuerySchema.safeParse(rawParams);
 
   if (!parsed.success) {
+    logMcpDiagnostic({
+      correlationId,
+      httpMethod: 'GET',
+      endpoint,
+      httpStatus: 400,
+      durationMs: Date.now() - startMs,
+      serverTarget: target,
+      authOutcome: 'not_applicable',
+      failureCategory: 'INVALID_REQUEST',
+    });
     return NextResponse.json(
       {
         error: 'invalid_request',
@@ -211,15 +228,50 @@ export async function handleOAuthAuthorizeGet(req: Request, target: McpServerTar
     );
   }
 
+  const origin = resolveCanonicalOrigin(req);
+  let canonicalResource: string | undefined;
+  if (parsed.data.resource) {
+    if (!isAllowedMcpResourceTarget(parsed.data.resource, origin, target)) {
+      logMcpDiagnostic({
+        correlationId,
+        httpMethod: 'GET',
+        endpoint,
+        httpStatus: 400,
+        durationMs: Date.now() - startMs,
+        serverTarget: target,
+        authOutcome: 'not_applicable',
+        resourceValidation: 'invalid',
+        failureCategory: 'INVALID_TARGET',
+      });
+      return NextResponse.json(
+        {
+          error: 'invalid_target',
+          error_description: 'Requested resource does not match target ToyHourse MCP endpoint.',
+        },
+        { status: 400 }
+      );
+    }
+    canonicalResource = canonicalizeMcpResourceUrl(parsed.data.resource) ?? undefined;
+  }
+
   const client = await resolveOAuthClient(parsed.data.client_id, target);
   if (!client || !client.redirectUris.includes(parsed.data.redirect_uri)) {
+    logMcpDiagnostic({
+      correlationId,
+      httpMethod: 'GET',
+      endpoint,
+      httpStatus: 400,
+      durationMs: Date.now() - startMs,
+      serverTarget: target,
+      authOutcome: 'not_applicable',
+      failureCategory: 'INVALID_CLIENT',
+    });
     return NextResponse.json(
       { error: 'invalid_client', error_description: 'Unregistered client_id or mismatched redirect_uri.' },
       { status: 400 }
     );
   }
 
-  const origin = resolveCanonicalOrigin(req);
   const consentPath =
     target === 'admin'
       ? '/mcp/admin/authorize'
@@ -231,7 +283,22 @@ export async function handleOAuthAuthorizeGet(req: Request, target: McpServerTar
   for (const [k, v] of url.searchParams.entries()) {
     consentUrl.searchParams.set(k, v);
   }
+  if (canonicalResource) {
+    consentUrl.searchParams.set('resource', canonicalResource);
+  }
   consentUrl.searchParams.set('client_name', client.clientName);
+
+  logMcpDiagnostic({
+    correlationId,
+    httpMethod: 'GET',
+    endpoint,
+    httpStatus: 307,
+    durationMs: Date.now() - startMs,
+    serverTarget: target,
+    authOutcome: 'not_applicable',
+    resourceValidation: canonicalResource ? 'valid' : 'defaulted',
+    authorizationResult: 'allowed',
+  });
 
   return NextResponse.redirect(consentUrl);
 }
@@ -275,8 +342,9 @@ export async function handleOAuthAuthorizePost(req: Request, target: McpServerTa
       );
     }
 
-    const origin = resolveCanonicalOrigin(req);
-    const issuer = getMcpIssuerUrl(origin, target);
+    const requestOrigin = resolveCanonicalOrigin(req);
+    const asOrigin = resolveAuthorizationServerOrigin(req);
+    const issuer = getMcpIssuerUrl(asOrigin, target);
     const redirectTarget = new URL(parsed.data.redirect_uri);
 
     if (decision === 'deny') {
@@ -286,9 +354,9 @@ export async function handleOAuthAuthorizePost(req: Request, target: McpServerTa
       return NextResponse.json({ redirectTo: redirectTarget.toString() });
     }
 
-    const expectedResource = getMcpResourceUrl(origin, target).href.replace(/\/+$/, '');
-    const targetResource = (parsed.data.resource || expectedResource).replace(/\/+$/, '');
-    if (!isAllowedMcpResourceTarget(targetResource, origin, target)) {
+    const expectedResource = getMcpResourceUrl(requestOrigin, target).href;
+    const rawTargetResource = parsed.data.resource || expectedResource;
+    if (!isAllowedMcpResourceTarget(rawTargetResource, requestOrigin, target)) {
       return NextResponse.json(
         {
           error: 'invalid_target',
@@ -297,6 +365,7 @@ export async function handleOAuthAuthorizePost(req: Request, target: McpServerTa
         { status: 400 }
       );
     }
+    const targetResource = canonicalizeMcpResourceUrl(rawTargetResource) || expectedResource;
 
     await connectToDatabase();
     const liveUser = (await User.findById(session.user.id)
@@ -474,10 +543,23 @@ export async function handleOAuthAuthorizePost(req: Request, target: McpServerTa
 }
 
 export async function handleOAuthTokenPost(req: Request, target: McpServerTarget) {
+  const startMs = Date.now();
+  const correlationId = getOrCreateCorrelationId(req);
+  const endpoint = `/api/mcp/${target === 'legacy' ? '' : `${target}/`}oauth/token`;
   try {
     const ip = getClientIp(req);
     const rate = await checkMcpRateLimit(`oauth_token:${target}:${ip}`, 'oauth');
     if (!rate.allowed) {
+      logMcpDiagnostic({
+        correlationId,
+        httpMethod: 'POST',
+        endpoint,
+        httpStatus: 429,
+        durationMs: Date.now() - startMs,
+        serverTarget: target,
+        authOutcome: 'rejected',
+        failureCategory: 'RATE_LIMITED',
+      });
       return NextResponse.json(
         { error: 'temporarily_unavailable', error_description: 'Too many token requests.' },
         { status: 429, headers: { ...CORS_POST_HEADERS, 'Retry-After': String(rate.retryAfter) } }
@@ -499,9 +581,19 @@ export async function handleOAuthTokenPost(req: Request, target: McpServerTarget
         : undefined);
 
     const clientSecret = basic.clientSecret || params.client_secret;
-    const origin = resolveCanonicalOrigin(req);
+    const asOrigin = resolveAuthorizationServerOrigin(req);
 
     if (!grantType || !clientId) {
+      logMcpDiagnostic({
+        correlationId,
+        httpMethod: 'POST',
+        endpoint,
+        httpStatus: 400,
+        durationMs: Date.now() - startMs,
+        serverTarget: target,
+        authOutcome: 'rejected',
+        failureCategory: 'INVALID_REQUEST',
+      });
       return NextResponse.json(
         { error: 'invalid_request', error_description: 'grant_type and client_id are required.' },
         { status: 400, headers: { ...CORS_POST_HEADERS, 'Cache-Control': 'no-store' } }
@@ -527,8 +619,20 @@ export async function handleOAuthTokenPost(req: Request, target: McpServerTarget
         redirectUri: params.redirect_uri,
         codeVerifier: params.code_verifier,
         resource: params.resource,
-        origin,
+        origin: asOrigin,
         serverTarget: target,
+      });
+      logMcpDiagnostic({
+        correlationId,
+        httpMethod: 'POST',
+        endpoint,
+        httpStatus: 200,
+        durationMs: Date.now() - startMs,
+        serverTarget: target,
+        authOutcome: 'authenticated',
+        resourceValidation: params.resource ? 'valid' : 'defaulted',
+        scopeValidation: 'valid',
+        authorizationResult: 'allowed',
       });
       return NextResponse.json(tokens, {
         headers: { ...CORS_POST_HEADERS, 'Cache-Control': 'no-store', Pragma: 'no-cache' },
@@ -549,8 +653,20 @@ export async function handleOAuthTokenPost(req: Request, target: McpServerTarget
         clientAssertionType,
         clientAssertion,
         resource: params.resource,
-        origin,
+        origin: asOrigin,
         serverTarget: target,
+      });
+      logMcpDiagnostic({
+        correlationId,
+        httpMethod: 'POST',
+        endpoint,
+        httpStatus: 200,
+        durationMs: Date.now() - startMs,
+        serverTarget: target,
+        authOutcome: 'authenticated',
+        resourceValidation: params.resource ? 'valid' : 'defaulted',
+        scopeValidation: 'valid',
+        authorizationResult: 'allowed',
       });
       return NextResponse.json(tokens, {
         headers: { ...CORS_POST_HEADERS, 'Cache-Control': 'no-store', Pragma: 'no-cache' },
@@ -568,6 +684,22 @@ export async function handleOAuthTokenPost(req: Request, target: McpServerTarget
     const code = err instanceof Error ? err.message : 'invalid_grant';
     const allowedCodes = new Set(['invalid_client', 'invalid_grant', 'invalid_target']);
     const oauthErr = allowedCodes.has(code) ? code : 'invalid_grant';
+    const status = oauthErr === 'invalid_client' ? 401 : 400;
+    logMcpDiagnostic({
+      correlationId,
+      httpMethod: 'POST',
+      endpoint,
+      httpStatus: status,
+      durationMs: Date.now() - startMs,
+      serverTarget: target,
+      authOutcome: 'rejected',
+      failureCategory:
+        oauthErr === 'invalid_target'
+          ? 'INVALID_AUDIENCE'
+          : oauthErr === 'invalid_client'
+          ? 'INVALID_CLIENT'
+          : 'INVALID_GRANT',
+    });
     await connectToDatabase()
       .then(() =>
         AuditLog.create({
@@ -586,7 +718,7 @@ export async function handleOAuthTokenPost(req: Request, target: McpServerTarget
     return NextResponse.json(
       { error: oauthErr },
       {
-        status: oauthErr === 'invalid_client' ? 401 : 400,
+        status,
         headers: { ...CORS_POST_HEADERS, 'Cache-Control': 'no-store' },
       }
     );

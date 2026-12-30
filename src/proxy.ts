@@ -1,5 +1,5 @@
 import { withAuth } from "next-auth/middleware";
-import { NextRequest, NextFetchEvent, NextResponse } from 'next/server';
+import { NextRequest, NextResponse, type NextFetchEvent } from 'next/server';
 import {
   attachRateLimitHeaders,
   checkRateLimit,
@@ -147,6 +147,16 @@ const authMiddleware = withAuth({
 export default async function middleware(req: NextRequest, event: NextFetchEvent) {
   const { pathname } = req.nextUrl;
   const ip = getClientIp(req);
+
+  // MCP Streamable HTTP & OAuth endpoints handle their own Bearer JWT auth, CORS,
+  // WWW-Authenticate challenges, and rate limiting without NextAuth middleware interference.
+  if (
+    pathname === '/api/mcp' ||
+    pathname.startsWith('/api/mcp/') ||
+    pathname.startsWith('/.well-known/')
+  ) {
+    return NextResponse.next();
+  }
 
   // ── 0. Handle CORS preflight on API routes (let MCP routes handle MCP-specific headers) ──
   if (

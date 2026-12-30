@@ -28,7 +28,22 @@ export default function AdminLogin() {
       setError("Invalid email or password")
       setIsLoading(false)
     } else {
-      window.location.href = "/admin"
+      const params = new URLSearchParams(window.location.search)
+      const rawCallback = params.get("callbackUrl") || ""
+      let safeTarget = "/admin"
+      if (rawCallback.startsWith("/") && !rawCallback.startsWith("//")) {
+        safeTarget = rawCallback
+      } else if (rawCallback) {
+        try {
+          const cbUrl = new URL(rawCallback)
+          if (cbUrl.origin === window.location.origin) {
+            safeTarget = `${cbUrl.pathname}${cbUrl.search}${cbUrl.hash}`
+          }
+        } catch {
+          // Ignore malformed callbackUrl and default to /admin
+        }
+      }
+      window.location.href = safeTarget
     }
   }
 
