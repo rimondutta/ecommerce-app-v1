@@ -95,13 +95,21 @@ function toComparable(v) {
   return v;
 }
 
-const UNSAFE_OBJECT_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+function isSafeObjectKey(key) {
+  return (
+    typeof key === 'string' &&
+    key.length > 0 &&
+    key !== '__proto__' &&
+    key !== 'constructor' &&
+    key !== 'prototype'
+  );
+}
 
 function getByPath(obj, keyPath) {
   const parts = keyPath.split('.');
   let cur = obj;
   for (const p of parts) {
-    if (UNSAFE_OBJECT_KEYS.has(p)) return undefined;
+    if (!isSafeObjectKey(p)) return undefined;
     if (cur === null || cur === undefined || typeof cur !== 'object') return undefined;
     if (!Object.hasOwn(cur, p)) return undefined;
     cur = cur[p];
@@ -110,22 +118,30 @@ function getByPath(obj, keyPath) {
 }
 
 function setByPath(obj, keyPath, value) {
+  if (!obj || typeof obj !== 'object') return;
   const parts = keyPath.split('.');
-  if (parts.some((p) => UNSAFE_OBJECT_KEYS.has(p))) {
-    return;
-  }
   let cur = obj;
   for (let i = 0; i < parts.length - 1; i++) {
     const k = parts[i];
+    if (!isSafeObjectKey(k)) return;
     if (!Object.hasOwn(cur, k) || !cur[k] || typeof cur[k] !== 'object') {
-      cur[k] = {};
+      Object.defineProperty(cur, k, {
+        value: {},
+        writable: true,
+        enumerable: true,
+        configurable: true,
+      });
     }
     cur = cur[k];
   }
   const leaf = parts[parts.length - 1];
-  if (!UNSAFE_OBJECT_KEYS.has(leaf)) {
-    cur[leaf] = value;
-  }
+  if (!isSafeObjectKey(leaf)) return;
+  Object.defineProperty(cur, leaf, {
+    value,
+    writable: true,
+    enumerable: true,
+    configurable: true,
+  });
 }
 
 function matchesCondition(actual, cond) {

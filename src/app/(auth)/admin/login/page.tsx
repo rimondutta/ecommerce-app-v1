@@ -6,6 +6,35 @@ import Image from "next/image"
 import { useRouter } from "next/navigation"
 import { Loader2 } from "lucide-react"
 
+const ALLOWED_STATIC_ADMIN_CALLBACK_PATHS = new Set([
+  "/admin",
+  "/mcp/authorize",
+  "/mcp/admin/authorize",
+])
+
+function resolveSafeAdminRedirect(search: string, currentOrigin: string): string {
+  try {
+    const params = new URLSearchParams(search)
+    const rawCallback = params.get("callbackUrl")
+    if (!rawCallback) return "/admin"
+
+    const parsed = new URL(rawCallback, currentOrigin)
+    if (parsed.origin !== currentOrigin) return "/admin"
+    if (parsed.pathname.startsWith("//") || parsed.pathname.includes("\\")) {
+      return "/admin"
+    }
+    if (
+      ALLOWED_STATIC_ADMIN_CALLBACK_PATHS.has(parsed.pathname) ||
+      parsed.pathname.startsWith("/admin/")
+    ) {
+      return `${parsed.pathname}${parsed.search}`
+    }
+  } catch {
+    // Ignore malformed callbackUrl and default to /admin
+  }
+  return "/admin"
+}
+
 export default function AdminLogin() {
   const [email, setEmail] = useState("")
   const [password, setPassword] = useState("")
@@ -28,22 +57,9 @@ export default function AdminLogin() {
       setError("Invalid email or password")
       setIsLoading(false)
     } else {
-      const params = new URLSearchParams(window.location.search)
-      const rawCallback = params.get("callbackUrl") || ""
-      let safeTarget = "/admin"
-      if (rawCallback.startsWith("/") && !rawCallback.startsWith("//")) {
-        safeTarget = rawCallback
-      } else if (rawCallback) {
-        try {
-          const cbUrl = new URL(rawCallback)
-          if (cbUrl.origin === window.location.origin) {
-            safeTarget = `${cbUrl.pathname}${cbUrl.search}${cbUrl.hash}`
-          }
-        } catch {
-          // Ignore malformed callbackUrl and default to /admin
-        }
-      }
-      window.location.href = safeTarget
+      const safeTarget = resolveSafeAdminRedirect(window.location.search, window.location.origin)
+      router.replace(safeTarget)
+      router.refresh()
     }
   }
 
