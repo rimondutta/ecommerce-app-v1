@@ -12,7 +12,7 @@
     "test:integration": "node --test tests/integration/*.test.ts"
   },
   "dependencies": {
-    "@ai-sdk/openai": "^4.0.121",
+    "@ai-sdk/openai": "^4.0.144",
     "@ai-sdk/react": "^4.0.184",
     "@headlessui/react": "^2.2.10",
     "@modelcontextprotocol/server": "^2.6.0",
