@@ -10,7 +10,10 @@ export type AdminMcpScope =
   | 'mcp:admin:orders'
   | 'mcp:admin:inventory'
   | 'mcp:admin:customers'
-  | 'mcp:admin:analytics';
+  | 'mcp:admin:analytics'
+  | 'mcp:admin:marketing'
+  | 'mcp:admin:settings'
+  | 'mcp:admin:staff';
 
 export type CustomerMcpScope =
   | 'mcp:customer'
@@ -30,6 +33,9 @@ export const ADMIN_MCP_SCOPES: readonly AdminMcpScope[] = [
   'mcp:admin:inventory',
   'mcp:admin:customers',
   'mcp:admin:analytics',
+  'mcp:admin:marketing',
+  'mcp:admin:settings',
+  'mcp:admin:staff',
 ];
 
 export const CUSTOMER_MCP_SCOPES: readonly CustomerMcpScope[] = [
@@ -83,6 +89,9 @@ const ADMIN_SCOPE_EQUIVALENTS: Record<string, string[]> = {
   'mcp:admin:inventory': ['mcp:admin:inventory', 'mcp:admin'],
   'mcp:admin:customers': ['mcp:admin:customers', 'mcp:admin'],
   'mcp:admin:analytics': ['mcp:admin:analytics', 'mcp:admin'],
+  'mcp:admin:marketing': ['mcp:admin:marketing', 'mcp:admin'],
+  'mcp:admin:settings': ['mcp:admin:settings', 'mcp:admin'],
+  'mcp:admin:staff': ['mcp:admin:staff', 'mcp:admin'],
 };
 
 export function principalHasScope(principal: McpPrincipal, requiredScope: McpScope): boolean {

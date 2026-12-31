@@ -49,7 +49,7 @@ export default function AdminAuthorizeClient({
           code_challenge_method: codeChallengeMethod,
           state: state || undefined,
           scope:
-            "mcp:admin mcp:admin:products mcp:admin:orders mcp:admin:inventory mcp:admin:customers mcp:admin:analytics",
+            "mcp:admin mcp:admin:products mcp:admin:orders mcp:admin:inventory mcp:admin:customers mcp:admin:analytics mcp:admin:marketing mcp:admin:settings mcp:admin:staff",
           resource: resource || undefined,
         }),
       });
@@ -131,15 +131,19 @@ export default function AdminAuthorizeClient({
             <ul className="space-y-2 text-xs text-[#2A1810]">
               <li className="flex items-start gap-2">
                 <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
-                <span>Manage Products, Categories, Bulk Imports &amp; Cloudinary Images</span>
+                <span>Manage Products, Categories, Variations &amp; Cloudinary Images</span>
               </li>
               <li className="flex items-start gap-2">
                 <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
-                <span>Fulfill, Ship, Deliver &amp; Cancel Store Orders</span>
+                <span>Fulfill, Ship, Dispatch Steadfast Courier &amp; Cancel Orders</span>
               </li>
               <li className="flex items-start gap-2">
                 <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
-                <span>Control Inventory, Inspect Customer Profiles &amp; Sales Analytics</span>
+                <span>Manage Coupons, Reviews, Blogs, Navigation Menu &amp; Store Settings</span>
+              </li>
+              <li className="flex items-start gap-2">
+                <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+                <span>Control Inventory, Inspect Analytics, Staff Access &amp; Audit Logs</span>
               </li>
             </ul>
 

@@ -655,3 +655,358 @@ export const AdminTopProductsInputSchema = z.object({
   days: z.number().int().min(1).max(365).default(30),
   limit: z.number().int().min(1).max(25).default(10),
 });
+
+// ── Admin Dashboard: Categories, Variations, Coupons, Reviews, Blogs, Menu, Couriers, Settings & Staff ──
+export const AdminListCategoriesInputSchema = z.object({
+  includeInactive: z.boolean().optional().default(true),
+});
+
+export const AdminCreateCategoryInputSchema = z
+  .object({
+    name: SafeTextSchema(80, 1),
+    slug: SlugStringSchema,
+    description: SafeTextSchema(500).optional(),
+    image: z.string().url().max(1000).optional(),
+    isActive: z.boolean().optional().default(true),
+  })
+  .strict();
+
+export const AdminUpdateCategoryInputSchema = z
+  .object({
+    categoryId: ObjectIdStringSchema,
+    name: SafeTextSchema(80, 1).optional(),
+    slug: SlugStringSchema.optional(),
+    description: SafeTextSchema(500).optional(),
+    image: z.string().url().max(1000).nullable().optional(),
+    isActive: z.boolean().optional(),
+  })
+  .strict();
+
+export const AdminDeleteCategoryInputSchema = z
+  .object({
+    categoryId: ObjectIdStringSchema,
+    confirm: z.boolean().describe('Must be true to delete a category'),
+  })
+  .strict();
+
+export const AdminListVariationsInputSchema = z.object({});
+
+export const AdminCreateVariationTypeInputSchema = z
+  .object({
+    name: SafeTextSchema(60, 1),
+    displayType: z.enum(['swatch', 'button', 'dropdown', 'cards', 'pcs']).default('button'),
+  })
+  .strict();
+
+export const AdminCreateVariationValueInputSchema = z
+  .object({
+    variationTypeId: ObjectIdStringSchema,
+    value: SafeTextSchema(60, 1),
+    colorHex: z
+      .string()
+      .trim()
+      .regex(/^#[0-9a-fA-F]{6}$/, 'colorHex must be a 6-digit hex color like #FF0000')
+      .nullable()
+      .optional(),
+    sortOrder: z.number().int().min(0).max(1000).optional().default(0),
+  })
+  .strict();
+
+export const AdminDeleteVariationTypeInputSchema = z
+  .object({
+    variationTypeId: ObjectIdStringSchema,
+    confirm: z.boolean(),
+  })
+  .strict();
+
+export const AdminDeleteVariationValueInputSchema = z
+  .object({
+    variationValueId: ObjectIdStringSchema,
+    confirm: z.boolean(),
+  })
+  .strict();
+
+export const AdminListCouponsInputSchema = z.object({
+  activeOnly: z.boolean().optional().default(false),
+});
+
+export const AdminCreateCouponInputSchema = z
+  .object({
+    code: SafeTextSchema(40, 2).transform((c) => c.toUpperCase()),
+    discountType: z.enum(['percentage', 'fixed']).default('percentage'),
+    discountValue: z.number().min(0.01).max(1_000_000),
+    minOrderAmount: z.number().min(0).max(1_000_000).optional().default(0),
+    maxUses: z.number().int().min(0).max(1_000_000).optional().default(0),
+    isActive: z.boolean().optional().default(true),
+    expiresAt: SafeTextSchema(50).nullable().optional(),
+  })
+  .strict();
+
+export const AdminUpdateCouponInputSchema = z
+  .object({
+    couponId: ObjectIdStringSchema,
+    discountType: z.enum(['percentage', 'fixed']).optional(),
+    discountValue: z.number().min(0.01).max(1_000_000).optional(),
+    minOrderAmount: z.number().min(0).max(1_000_000).optional(),
+    maxUses: z.number().int().min(0).max(1_000_000).optional(),
+    isActive: z.boolean().optional(),
+    expiresAt: SafeTextSchema(50).nullable().optional(),
+  })
+  .strict();
+
+export const AdminDeleteCouponInputSchema = z
+  .object({
+    couponId: ObjectIdStringSchema,
+    confirm: z.boolean(),
+  })
+  .strict();
+
+export const AdminListReviewsInputSchema = z.object({
+  status: z.enum(['all', 'pending', 'published']).optional().default('all'),
+  productId: ObjectIdStringSchema.optional(),
+  ...PaginationInputSchema,
+});
+
+export const AdminModerateReviewInputSchema = z
+  .object({
+    productId: ObjectIdStringSchema,
+    reviewId: SafeTextSchema(64, 1),
+    status: z.enum(['pending', 'published']),
+  })
+  .strict();
+
+export const AdminDeleteReviewInputSchema = z
+  .object({
+    productId: ObjectIdStringSchema,
+    reviewId: SafeTextSchema(64, 1),
+    confirm: z.boolean(),
+  })
+  .strict();
+
+export const AdminListBlogsInputSchema = z.object({
+  status: z.enum(['all', 'published', 'draft']).optional().default('all'),
+  ...PaginationInputSchema,
+});
+
+export const AdminGetBlogInputSchema = z
+  .object({
+    blogId: ObjectIdStringSchema.optional(),
+    slug: SlugStringSchema.optional(),
+  })
+  .refine((d) => Boolean(d.blogId || d.slug), {
+    message: 'Either blogId or slug is required.',
+  });
+
+export const AdminCreateBlogInputSchema = z
+  .object({
+    title: SafeTextSchema(200, 3),
+    slug: SlugStringSchema.optional(),
+    excerpt: SafeTextSchema(500).optional(),
+    content: z.string().trim().min(10).max(100_000),
+    featuredImage: z
+      .object({
+        url: z.string().url().max(1000),
+        alt: SafeTextSchema(120).optional(),
+      })
+      .strict(),
+    category: SafeTextSchema(60).optional().default('Editorial'),
+    tags: z.array(SafeTextSchema(40, 1)).max(20).optional().default([]),
+    readingTime: SafeTextSchema(40).optional(),
+    isPublished: z.boolean().optional().default(true),
+  })
+  .strict();
+
+export const AdminUpdateBlogInputSchema = z
+  .object({
+    blogId: ObjectIdStringSchema,
+    title: SafeTextSchema(200, 3).optional(),
+    excerpt: SafeTextSchema(500).optional(),
+    content: z.string().trim().min(10).max(100_000).optional(),
+    featuredImage: z
+      .object({
+        url: z.string().url().max(1000),
+        alt: SafeTextSchema(120).optional(),
+      })
+      .strict()
+      .optional(),
+    category: SafeTextSchema(60).optional(),
+    tags: z.array(SafeTextSchema(40, 1)).max(20).optional(),
+    readingTime: SafeTextSchema(40).optional(),
+    isPublished: z.boolean().optional(),
+  })
+  .strict();
+
+export const AdminDeleteBlogInputSchema = z
+  .object({
+    blogId: ObjectIdStringSchema,
+    confirm: z.boolean(),
+  })
+  .strict();
+
+export const AdminListMenuInputSchema = z.object({});
+
+const MenuChildInputSchema = z
+  .object({
+    label: SafeTextSchema(60, 1),
+    url: SafeTextSchema(300, 1),
+    openInNewTab: z.boolean().optional().default(false),
+    order: z.number().int().min(0).max(1000).optional().default(0),
+  })
+  .strict();
+
+export const AdminUpsertMenuItemInputSchema = z
+  .object({
+    menuItemId: ObjectIdStringSchema.optional(),
+    label: SafeTextSchema(60, 1),
+    url: SafeTextSchema(300, 1),
+    icon: SafeTextSchema(60).optional().default(''),
+    badge: SafeTextSchema(30).optional().default(''),
+    openInNewTab: z.boolean().optional().default(false),
+    isActive: z.boolean().optional().default(true),
+    order: z.number().int().min(0).max(1000).optional(),
+    children: z.array(MenuChildInputSchema).max(30).optional(),
+  })
+  .strict();
+
+export const AdminReorderMenuInputSchema = z
+  .object({
+    items: z
+      .array(
+        z
+          .object({
+            menuItemId: ObjectIdStringSchema,
+            order: z.number().int().min(0).max(1000),
+          })
+          .strict()
+      )
+      .min(1)
+      .max(100),
+  })
+  .strict();
+
+export const AdminDeleteMenuItemInputSchema = z
+  .object({
+    menuItemId: ObjectIdStringSchema,
+    confirm: z.boolean(),
+  })
+  .strict();
+
+export const AdminDispatchSteadfastInputSchema = z
+  .object({
+    orderIds: z.array(ObjectIdStringSchema).min(1).max(50),
+    overrides: z
+      .record(
+        ObjectIdStringSchema,
+        z
+          .object({
+            codAmount: z.number().min(0).max(10_000_000).optional(),
+            note: SafeTextSchema(250).optional(),
+          })
+          .strict()
+      )
+      .optional(),
+  })
+  .strict();
+
+export const AdminGetStoreSettingsInputSchema = z.object({});
+
+export const AdminUpdateShippingSettingsInputSchema = z
+  .object({
+    insideLabel: SafeTextSchema(80, 1),
+    outsideLabel: SafeTextSchema(80, 1),
+    insideDhakaRate: z.number().min(0).max(50_000),
+    outsideDhakaRate: z.number().min(0).max(50_000),
+    freeShippingEnabled: z.boolean().optional().default(false),
+    freeShippingMinOrder: z.number().min(0).max(1_000_000).optional().default(0),
+    freeShippingZone: z.enum(['all', 'inside_dhaka', 'outside_dhaka']).optional().default('all'),
+  })
+  .strict();
+
+const PaymentMethodPatchSchema = z
+  .object({
+    enabled: z.boolean(),
+    label: SafeTextSchema(80, 1).optional(),
+    description: SafeTextSchema(160).optional(),
+  })
+  .strict();
+
+export const AdminUpdatePaymentSettingsInputSchema = z
+  .object({
+    cod: PaymentMethodPatchSchema.optional(),
+    bkash: PaymentMethodPatchSchema.optional(),
+    card: PaymentMethodPatchSchema.optional(),
+  })
+  .strict();
+
+export const AdminUpdatePixelSettingsInputSchema = z
+  .object({
+    pixelId: z
+      .string()
+      .trim()
+      .max(30)
+      .refine((v) => v === '' || /^\d+$/.test(v), {
+        message: 'pixelId must contain digits only.',
+      }),
+    enabled: z.boolean(),
+    testEventCode: SafeTextSchema(60).optional().default(''),
+  })
+  .strict();
+
+export const AdminUpdateAiSettingsInputSchema = z
+  .object({
+    isChatbotEnabled: z.boolean().optional(),
+    isOrderAgentEnabled: z.boolean().optional(),
+    isSuggestionsEnabled: z.boolean().optional(),
+    activeProvider: z.enum(['gemini', 'openrouter', 'custom']).optional(),
+    fallbackProvider: z.enum(['none', 'gemini', 'openrouter', 'custom']).optional(),
+    storeName: SafeTextSchema(80).optional(),
+    systemPromptExtra: SafeTextSchema(2000).optional(),
+    globalTemperature: z.number().min(0).max(1.5).optional(),
+    strictLanguage: z.boolean().optional(),
+    orderAgent: z
+      .object({
+        buttonText: SafeTextSchema(60).optional(),
+        agentName: SafeTextSchema(80).optional(),
+        agentTone: SafeTextSchema(40).optional(),
+        promptExtra: SafeTextSchema(2000).optional(),
+        deliveryNote: SafeTextSchema(400).optional(),
+        autoCreateOrder: z.boolean().optional(),
+      })
+      .strict()
+      .optional(),
+    chatbot: z
+      .object({
+        botName: SafeTextSchema(80).optional(),
+        welcomeMessage: SafeTextSchema(400).optional(),
+        placeholder: SafeTextSchema(120).optional(),
+        supportPhone: SafeTextSchema(30).optional(),
+        deliveryInsideDhaka: z.number().min(0).max(50_000).optional(),
+        deliveryOutsideDhaka: z.number().min(0).max(50_000).optional(),
+        deliveryTime: SafeTextSchema(200).optional(),
+        returnPolicy: SafeTextSchema(400).optional(),
+      })
+      .strict()
+      .optional(),
+  })
+  .strict();
+
+export const AdminListStaffInputSchema = z.object({});
+
+export const AdminUpdateStaffAccessInputSchema = z
+  .object({
+    userId: ObjectIdStringSchema,
+    role: z.enum(['admin', 'manager']).optional(),
+    isDisabled: z.boolean().optional(),
+    revokeMcpTokens: z.boolean().optional().default(true),
+    confirm: z.boolean().describe('Must be true to modify staff privileges or disable/enable access'),
+  })
+  .strict();
+
+export const AdminGetAuditLogsInputSchema = z.object({
+  category: z
+    .enum(['inventory', 'order', 'admin_product', 'admin_order', 'auth', 'mcp'])
+    .optional(),
+  action: SafeTextSchema(80).optional(),
+  targetType: SafeTextSchema(80).optional(),
+  ...PaginationInputSchema,
+});

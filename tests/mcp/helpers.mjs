@@ -651,7 +651,12 @@ export const store = {
   orders: new InMemoryCollection('orders'),
   carts: new InMemoryCollection('carts'),
   settings: new InMemoryCollection('settings'),
+  aiSettings: new InMemoryCollection('aisettings'),
   coupons: new InMemoryCollection('coupons'),
+  blogs: new InMemoryCollection('blogposts'),
+  menuItems: new InMemoryCollection('menuitems'),
+  variationTypes: new InMemoryCollection('variationtypes'),
+  variationValues: new InMemoryCollection('variationvalues'),
   auditLogs: new InMemoryCollection('auditlogs'),
   idempotencyKeys: new InMemoryCollection('idempotencykeys'),
   oauthClients: new InMemoryCollection('mcpoauthclients'),
@@ -687,7 +692,12 @@ export async function setupMcpTestEnv() {
     Order,
     Cart,
     Settings,
+    AiSettings,
     Coupon,
+    BlogPost,
+    MenuItem,
+    VariationType,
+    VariationValue,
     AuditLog,
     IdempotencyKey,
     McpOAuthMod,
@@ -700,7 +710,12 @@ export async function setupMcpTestEnv() {
     import('@/models/Order').then((m) => m.default),
     import('@/models/Cart').then((m) => m.default),
     import('@/models/Settings').then((m) => m.default),
+    import('@/models/AiSettings').then((m) => m.default),
     import('@/models/Coupon').then((m) => m.default),
+    import('@/models/BlogPost').then((m) => m.default),
+    import('@/models/MenuItem').then((m) => m.default),
+    import('@/models/VariationType').then((m) => m.default),
+    import('@/models/VariationValue').then((m) => m.default),
     import('@/models/AuditLog').then((m) => m.default),
     import('@/models/IdempotencyKey').then((m) => m.default),
     import('@/models/McpOAuth'),
@@ -715,7 +730,12 @@ export async function setupMcpTestEnv() {
     bindModel(Order, store.orders);
     bindModel(Cart, store.carts);
     bindModel(Settings, store.settings);
+    bindModel(AiSettings, store.aiSettings);
     bindModel(Coupon, store.coupons);
+    bindModel(BlogPost, store.blogs);
+    bindModel(MenuItem, store.menuItems);
+    bindModel(VariationType, store.variationTypes);
+    bindModel(VariationValue, store.variationValues);
     bindModel(AuditLog, store.auditLogs);
     bindModel(IdempotencyKey, store.idempotencyKeys);
     bindModel(McpOAuthMod.McpOAuthClient, store.oauthClients);

@@ -7,6 +7,7 @@ import { registerAdminInventoryTools } from '@/lib/mcp/tools/admin-inventory';
 import { registerAdminOrderTools } from '@/lib/mcp/tools/admin-orders';
 import { registerAdminCustomerTools } from '@/lib/mcp/tools/admin-customers';
 import { registerAnalyticsTools } from '@/lib/mcp/tools/analytics';
+import { registerAdminDashboardTools } from '@/lib/mcp/tools/admin-dashboard';
 import { registerStoreResources } from '@/lib/mcp/resources/store';
 import { registerCategoryResources } from '@/lib/mcp/resources/categories';
 
@@ -43,7 +44,7 @@ export function createToyHourseAdminMcpServer(authInfo?: AuthInfo): McpServer {
     },
     {
       instructions:
-        'ToyHourse Store Management Admin MCP Server (https://toyhourse.shop/api/mcp/admin). Exclusively for verified ToyHourse administrators to manage products, Cloudinary images, orders, inventory, customers, and analytics.',
+        'ToyHourse Store Management Admin MCP Server (https://toyhourse.shop/api/mcp/admin). Full Admin Dashboard control for verified ToyHourse administrators: products, Cloudinary images, orders & Steadfast courier dispatch/sync, inventory, customers, analytics, categories, variations, coupons, reviews, blogs, navigation menu, shipping/payment/pixel/AI settings, staff access, and audit logs.',
     }
   );
 
@@ -54,6 +55,7 @@ export function createToyHourseAdminMcpServer(authInfo?: AuthInfo): McpServer {
     registerAdminOrderTools(server);
     registerAdminCustomerTools(server);
     registerAnalyticsTools(server);
+    registerAdminDashboardTools(server);
     registerStoreResources(server);
     registerCategoryResources(server);
   }

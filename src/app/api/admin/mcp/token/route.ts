@@ -25,6 +25,9 @@ const MintAdminTokenSchema = z.object({
         'mcp:admin:inventory',
         'mcp:admin:customers',
         'mcp:admin:analytics',
+        'mcp:admin:marketing',
+        'mcp:admin:settings',
+        'mcp:admin:staff',
       ])
     )
     .optional(),
