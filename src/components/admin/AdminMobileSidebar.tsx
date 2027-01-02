@@ -2,7 +2,7 @@
 
 import { Fragment } from "react"
 import { Dialog, DialogPanel, Transition, TransitionChild } from "@headlessui/react"
-import { X, Home, ShoppingCart, Tag, Users, Ticket, UserPlus, Image as ImageIcon, LogOut, Layers, MessageSquare, Sliders, BarChart2, Truck, FileText, Plus, Package, Sparkles, CreditCard, Menu as MenuIcon } from "lucide-react"
+import { X, Home, ShoppingCart, Tag, Users, Ticket, UserPlus, Image as ImageIcon, LogOut, Layers, MessageSquare, Sliders, BarChart2, Truck, FileText, Plus, Package, Sparkles, CreditCard, Menu as MenuIcon, Plug } from "lucide-react"
 import Image from "next/image"
 import Link from "next/link"
 import { usePathname } from "next/navigation"
@@ -36,6 +36,7 @@ export default function AdminMobileSidebar({ isOpen, onClose }: AdminMobileSideb
     { name: "Payment Settings", href: "/admin/settings/payments", icon: CreditCard },
     { name: "Courier APIs", href: "/admin/settings/couriers", icon: Package },
     { name: "AI Settings", href: "/admin/settings/ai", icon: Sparkles },
+    { name: "Admin MCP Docs", href: "/admin/settings/mcp", icon: Plug },
   ]
 
   const isActive = (href: string) => {

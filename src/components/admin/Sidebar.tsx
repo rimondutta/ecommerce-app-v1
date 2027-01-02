@@ -7,7 +7,7 @@ import { signOut, useSession } from "next-auth/react"
 import {
   Home, ShoppingCart, Tag, Users, BarChart2,
   Ticket, Store, LogOut, Plus, UserPlus, Image as ImageIcon, Layers, Sliders, Truck, MessageSquare, FileText, Package, Sparkles, CreditCard,
-  Menu as MenuIcon
+  Menu as MenuIcon, Plug
 } from "lucide-react"
 
 export default function Sidebar() {
@@ -33,6 +33,7 @@ export default function Sidebar() {
     { name: "Payment Settings", href: "/admin/settings/payments", icon: CreditCard },
     { name: "Courier APIs", href: "/admin/settings/couriers", icon: Package },
     { name: "AI Settings", href: "/admin/settings/ai", icon: Sparkles },
+    { name: "Admin MCP Docs", href: "/admin/settings/mcp", icon: Plug },
   ]
 
   const isActive = (href: string) => {
